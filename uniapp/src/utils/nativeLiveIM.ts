@@ -250,12 +250,13 @@ function isReplayableHistoryMessage(message: NativeMessage) {
   return false;
 }
 
-function deliverMessage(message: NativeMessage) {
+function deliverMessage(message: NativeMessage, fromHistory = false) {
   const conversationID = String(message.conversation_id || "");
   if (!conversationID) {
     return;
   }
   const payload = normalizePayload(message);
+  payload.from_history = fromHistory;
   const messageID = String(message.id || "");
   const eventID = String(payload.event_id || "");
   if (!rememberIdentity(conversationID, messageID, eventID)) {
@@ -570,6 +571,7 @@ function openSocket(
               .filter((item): item is NativeMessage => Boolean(item));
             historySyncGeneration = 0;
             liveMessagesDuringHistory = [];
+            const liveIDs = new Set(queued.map(message => message.id));
             advanceSequenceCursor(conversationID, [...history, ...queued]);
             [
               ...history.filter(isReplayableHistoryMessage),
@@ -583,7 +585,7 @@ function openSocket(
                 }
                 return Number(left.created_at || 0) - Number(right.created_at || 0);
               })
-              .forEach(deliverMessage);
+              .forEach(message => deliverMessage(message, !liveIDs.has(message.id)));
             ready = true;
             reconnectAttempt = 0;
             clearTimeout(timer);

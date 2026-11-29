@@ -837,6 +837,7 @@ function handleSocketGift(event: LiveSocketGift) {
     roomVotes.value = event.votes;
   }
   pushChat(event.chat);
+  if (event.fromHistory) return;
   displayConfirmedGift(event.orderID, event.name, event.giftName, event.giftCount, event.giftIcon, event.effectURL);
 }
 

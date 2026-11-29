@@ -56,6 +56,7 @@ export interface LiveSocketGift {
   giftIcon: string;
   effectURL: string;
   orderID: string;
+  fromHistory: boolean;
   giftCount: number;
   votes: string;
   raw: Record<string, unknown>;
@@ -445,6 +446,7 @@ export class LiveSocketClient {
       message_id: root.message_id,
       event_id: root.event_id,
       sequence: root.sequence,
+      from_history: root.from_history === true,
       created_at: root.created_at
     };
     const method = asText(message._method_) as SocketMethod;
@@ -539,6 +541,7 @@ export class LiveSocketClient {
       giftName,
       effectURL: displayUrl(asText(gift.giftsvga)),
       orderID: asText(gift.orderid),
+      fromHistory: message.from_history === true,
       giftIcon: displayUrl(asText(gift.gifticon), "/static/brand/icon-round.webp"),
       giftCount,
       votes: asText(gift.votestotal || gift.votes),

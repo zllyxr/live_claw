@@ -221,7 +221,7 @@ func (h *Handler) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var uploaded []string
-	defer func() { h.discardProfileUploads(uploaded) }()
+	defer func() { h.discardMediaUploads(uploaded) }()
 	for _, photo := range []struct {
 		change *profilePhotoChange
 		id     *decimalIDInput

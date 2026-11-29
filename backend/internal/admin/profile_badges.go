@@ -126,7 +126,7 @@ func (h *Handler) saveProfileBadge(w http.ResponseWriter, r *http.Request) {
 	}
 	key := ""
 	var uploaded []string
-	defer func() { h.discardProfileUploads(uploaded) }()
+	defer func() { h.discardMediaUploads(uploaded) }()
 	if !req.Reset {
 		id, err := idgen.New()
 		if err != nil {

@@ -138,7 +138,7 @@ func (h *Handler) saveGift(w http.ResponseWriter, r *http.Request) {
 		g.IconID, g.EffectID, g.Version = old.IconID, old.EffectID, old.Version+1
 	}
 	var uploaded []string
-	defer func() { h.discardProfileUploads(uploaded) }()
+	defer func() { h.discardMediaUploads(uploaded) }()
 	if icon != nil {
 		g.IconID, err = h.storeGiftAsset(ctx, tx, icon, &uploaded)
 		if err != nil {

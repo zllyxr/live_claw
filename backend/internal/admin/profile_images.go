@@ -74,7 +74,7 @@ func (h *Handler) storeProfilePhoto(ctx context.Context, tx *sql.Tx, userID int6
 	return id, key, err
 }
 
-func (h *Handler) discardProfileUploads(keys []string) {
+func (h *Handler) discardMediaUploads(keys []string) {
 	if len(keys) == 0 {
 		return
 	}
@@ -82,7 +82,7 @@ func (h *Handler) discardProfileUploads(keys []string) {
 	defer cancel()
 	for _, key := range keys {
 		if err := h.storage.RemoveObject(ctx, storage.PublicBucket, key); err != nil {
-			slog.Error("remove unused profile image", "object_key", key, "error", err)
+			slog.Error("remove unused media upload", "object_key", key, "error", err)
 		}
 	}
 }
