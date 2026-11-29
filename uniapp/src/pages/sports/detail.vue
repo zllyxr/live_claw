@@ -87,6 +87,12 @@
             :aria-label="t('commerce.common.betAmount')" :placeholder="t('commerce.common.enterValue')" />
           <text>{{ t("commerce.common.coin") }}</text>
         </view>
+        <view class="amount-presets">
+          <button v-for="preset in amountPresets" :key="preset" class="amount-preset" tabindex="0"
+            :class="{ active: amount === preset }" :aria-pressed="amount === preset"
+            :aria-label="t('commerce.common.betAmount') + ' ' + preset" :disabled="submitting || !betOpen"
+            @tap="selectPreset(preset)">{{ preset }}</button>
+        </view>
         <button class="submit-button" tabindex="0" :disabled="!canSubmit" @tap="submit">
           {{ submitting ? t("commerce.common.submitting") : betOpen ? t("commerce.sportsDetail.confirmBet") : t("commerce.sportsDetail.marketClosed") }}
         </button>
@@ -116,6 +122,7 @@ const bundle = ref<SportsMarketBundle>();
 const selectedOption = ref<SportsMarketOption>();
 const selectedMarket = ref<SportsMarket>();
 const amount = ref("");
+const amountPresets = ["100", "500", "1000", "5000"] as const;
 const loading = ref(true);
 const loadError = ref("");
 const collapsed = ref(new Set<string>());
@@ -202,6 +209,10 @@ function clearSelection() {
 
 function dismissSelection() {
   if (!submitting.value) clearSelection();
+}
+
+function selectPreset(preset: (typeof amountPresets)[number]) {
+  if (betOpen.value && !submitting.value) amount.value = preset;
 }
 
 // #ifdef H5
@@ -384,7 +395,7 @@ onUnload(() => {
   border: 1px solid #dce7e2; border-radius: 8px;
   background: #f4f8f5; color: var(--ink-sports); line-height: 1.16; white-space: normal;
 }
-.market-heading:focus-visible, .option:focus-visible, .dismiss:focus-visible, .submit-button:focus-visible { outline: 2px solid #338362; outline-offset: -2px; }
+.market-heading:focus-visible, .option:focus-visible, .dismiss:focus-visible, .amount-preset:focus-visible, .submit-button:focus-visible { outline: 2px solid #338362; outline-offset: -2px; }
 .option-name { width: 100%; font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
 .odds, .price { color: var(--forest); font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .paired .option, .single .option { flex-direction: row; padding: 9px 11px; gap: 6px; }
@@ -424,6 +435,10 @@ onUnload(() => {
 .amount-field { min-height: 46px; padding: 0 12px; border: 1px solid #a2b7ac; border-radius: 9px; color: var(--muted-sports); font-size: 13px; }
 .amount-field:focus-within { outline: 2px solid var(--forest); outline-offset: -1px; }
 .amount-input { flex: 1; width: 0; height: 44px; font-size: 17px; color: var(--ink-sports); font-variant-numeric: tabular-nums; }
+.amount-presets { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; margin-top: 8px; }
+.amount-preset { min-width: 0; min-height: 44px; border: 1px solid #dce7e2; border-radius: 8px; background: #f4f8f5; color: var(--forest); font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.amount-preset.active { border-color: #2d7357; background: #dcf0d7; }
+.amount-preset[disabled] { color: #63736c; background: #f3f5f4; border-color: #e3e7e5; }
 .submit-button { margin-top: 12px; min-height: 46px; width: 100%; padding: 8px 12px; border-radius: 10px; background: var(--forest); color: #fff; font-size: 16px; font-weight: 700; }
 .submit-button[disabled] { color: #586861; background: #e4eae6; }
 </style>
