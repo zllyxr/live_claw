@@ -18,6 +18,7 @@ import (
 
 var (
 	compatGiftRequestIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{7,99}$`)
+	errGiftPriceChanged        = errors.New("live gift price changed")
 	errLiveGiftRequestConflict = errors.New("live gift idempotency key was reused")
 )
 
@@ -35,6 +36,7 @@ type compatLiveGiftResult struct {
 	GiftID           int64
 	GiftName         string
 	GiftIcon         string
+	GiftEffect       string
 	GiftCount        int64
 	UnitPriceCoin    int64
 	TotalCoin        int64
@@ -109,9 +111,10 @@ func (s *Server) compatLiveGiftList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.db.QueryContext(r.Context(), `
-		SELECT gift.id,gift.name,gift.price_coin,COALESCE(asset.object_key,'')
+		SELECT gift.id,gift.name,gift.price_coin,COALESCE(asset.object_key,''),COALESCE(effect.object_key,'')
 		FROM live_gifts gift
 		LEFT JOIN media_assets asset ON asset.id=gift.icon_asset_id AND asset.status=1
+		LEFT JOIN media_assets effect ON effect.id=gift.effect_asset_id AND effect.status=1
 		WHERE gift.status=1 ORDER BY gift.sort_order DESC,gift.id`)
 	if err != nil {
 		writeCompat(w, 500, "礼物列表加载失败", nil)
@@ -121,8 +124,8 @@ func (s *Server) compatLiveGiftList(w http.ResponseWriter, r *http.Request) {
 	gifts := make([]map[string]any, 0, 12)
 	for rows.Next() {
 		var id, price int64
-		var name, iconKey string
-		if err = rows.Scan(&id, &name, &price, &iconKey); err != nil {
+		var name, iconKey, effectKey string
+		if err = rows.Scan(&id, &name, &price, &iconKey, &effectKey); err != nil {
 			break
 		}
 		icon := s.mediaURL(iconKey)
@@ -131,7 +134,7 @@ func (s *Server) compatLiveGiftList(w http.ResponseWriter, r *http.Request) {
 		}
 		gifts = append(gifts, map[string]any{
 			"id": strconv.FormatInt(id, 10), "giftname": name, "name": name,
-			"gifticon": icon, "needcoin": strconv.FormatInt(price, 10),
+			"gifticon": icon, "giftsvga": s.mediaURL(effectKey), "needcoin": strconv.FormatInt(price, 10),
 		})
 	}
 	if err != nil || rows.Err() != nil {
@@ -178,9 +181,21 @@ func (s *Server) compatSendLiveGift(w http.ResponseWriter, r *http.Request) {
 		writeCompat(w, 400, "不能给自己赠送礼物", nil)
 		return
 	}
+	expectedPrice := int64(0)
+	if raw := r.FormValue("expected_unit_price"); raw != "" {
+		expectedPrice, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || expectedPrice < 1 {
+			writeCompat(w, 400, "礼物价格无效", nil)
+			return
+		}
+	}
 	result, err := s.createLiveGift(
-		r.Context(), userID, room, clientRequestID, giftID, count,
+		r.Context(), userID, room, clientRequestID, giftID, count, expectedPrice,
 	)
+	if errors.Is(err, errGiftPriceChanged) {
+		writeCompat(w, 409, "礼物价格已更新，请重新选择礼物", nil)
+		return
+	}
 	if errors.Is(err, wallet.ErrInsufficientFunds) {
 		writeCompat(w, 400, "星币余额不足", nil)
 		return
@@ -205,6 +220,7 @@ func (s *Server) compatSendLiveGift(w http.ResponseWriter, r *http.Request) {
 		"giftid":            strconv.FormatInt(result.GiftID, 10),
 		"giftname":          result.GiftName,
 		"gifticon":          result.GiftIcon,
+		"giftsvga":          result.GiftEffect,
 		"giftcount":         result.GiftCount,
 		"totalcoin":         result.TotalCoin,
 		"coin":              strconv.FormatInt(result.AvailableCoin, 10),
@@ -218,7 +234,7 @@ func (s *Server) createLiveGift(
 	room compatLiveRoom,
 	clientRequestID string,
 	giftID int64,
-	count int64,
+	count, expectedPrice int64,
 ) (compatLiveGiftResult, error) {
 	if s.wallet == nil || s.im == nil {
 		return compatLiveGiftResult{}, errors.New("live gift dependencies are unavailable")
@@ -259,18 +275,26 @@ func (s *Server) createLiveGift(
 		return compatLiveGiftResult{}, errors.New("live gift receiver is invalid")
 	}
 
-	var giftName, giftIconKey string
+	var giftName, giftIconKey, effectKey string
 	var unitPrice int64
 	err = tx.QueryRowContext(ctx, `
-		SELECT gift.name,gift.price_coin,COALESCE(asset.object_key,'')
+		SELECT gift.name,gift.price_coin,COALESCE(asset.object_key,''),COALESCE(effect.object_key,'')
 		FROM live_gifts gift
 		LEFT JOIN media_assets asset ON asset.id=gift.icon_asset_id AND asset.status=1
+		LEFT JOIN media_assets effect ON effect.id=gift.effect_asset_id AND effect.status=1
 		WHERE gift.id=? AND gift.status=1
 		FOR SHARE`,
 		giftID,
-	).Scan(&giftName, &unitPrice, &giftIconKey)
+	).Scan(&giftName, &unitPrice, &giftIconKey, &effectKey)
 	if err != nil {
 		return compatLiveGiftResult{}, err
+	}
+	if expectedPrice > 0 && expectedPrice != unitPrice {
+		return compatLiveGiftResult{}, errGiftPriceChanged
+	}
+	giftEffect := s.mediaURL(effectKey)
+	if len(giftEffect) > 1000 {
+		return compatLiveGiftResult{}, errors.New("live gift effect URL is too long")
 	}
 	if unitPrice < 1 || unitPrice > (1<<62)/count {
 		return compatLiveGiftResult{}, errors.New("invalid live gift price")
@@ -290,10 +314,10 @@ func (s *Server) createLiveGift(
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO live_gift_orders
 			(order_no,client_request_id,live_room_id,sender_user_id,receiver_user_id,
-			 gift_id,gift_name,gift_icon_url,gift_count,unit_price_coin,total_coin)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			 gift_id,gift_name,gift_icon_url,gift_effect_url,gift_count,unit_price_coin,total_coin)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		orderNo, clientRequestID, room.ID, senderUserID, room.HostUserID,
-		giftID, giftName, giftIcon, count, unitPrice, total,
+		giftID, giftName, giftIcon, giftEffect, count, unitPrice, total,
 	)
 	if err != nil {
 		if !compatIsDuplicate(err) {
@@ -335,7 +359,7 @@ func (s *Server) createLiveGift(
 	message, err := s.im.AppendTrustedLiveGiftTx(ctx, tx, im.TrustedLiveGiftRequest{
 		ConversationID: room.RoomNo, OrderID: orderNo, ClientRequestID: clientRequestID,
 		SenderUserID: senderUserID, ReceiverUserID: room.HostUserID,
-		GiftID: giftID, GiftName: giftName, GiftIcon: giftIcon,
+		GiftID: giftID, GiftName: giftName, GiftIcon: giftIcon, GiftEffect: giftEffect,
 		GiftCount: count, TotalCoin: total,
 	})
 	if err != nil {
@@ -359,7 +383,7 @@ func (s *Server) createLiveGift(
 	return compatLiveGiftResult{
 		OrderID: orderNo, ClientRequestID: clientRequestID,
 		LiveRoomID: room.ID, ReceiverUserID: room.HostUserID,
-		GiftID: giftID, GiftName: giftName, GiftIcon: giftIcon,
+		GiftID: giftID, GiftName: giftName, GiftIcon: giftIcon, GiftEffect: giftEffect,
 		GiftCount: count, UnitPriceCoin: unitPrice, TotalCoin: total,
 		AvailableCoin: transfer.Debit.Available, BroadcastPending: true,
 	}, nil
@@ -375,7 +399,7 @@ func loadCompatLiveGift(
 	var broadcastPending int
 	err := tx.QueryRowContext(ctx, `
 		SELECT gift.order_no,gift.client_request_id,gift.live_room_id,gift.receiver_user_id,
-		       gift.gift_id,gift.gift_name,gift.gift_icon_url,gift.gift_count,
+		       gift.gift_id,gift.gift_name,gift.gift_icon_url,gift.gift_effect_url,gift.gift_count,
 		       gift.unit_price_coin,gift.total_coin,
 		       COALESCE(ledger.balance_available,account.available,0),
 		       CASE WHEN outbox.status=2 THEN 0 ELSE 1 END
@@ -389,7 +413,7 @@ func loadCompatLiveGift(
 	).Scan(
 		&result.OrderID, &result.ClientRequestID, &result.LiveRoomID,
 		&result.ReceiverUserID, &result.GiftID, &result.GiftName,
-		&result.GiftIcon, &result.GiftCount, &result.UnitPriceCoin,
+		&result.GiftIcon, &result.GiftEffect, &result.GiftCount, &result.UnitPriceCoin,
 		&result.TotalCoin, &result.AvailableCoin, &broadcastPending,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -667,6 +691,7 @@ func (s *Server) compatLiveRank(w http.ResponseWriter, r *http.Request) {
 		FROM live_gift_orders gift
 		JOIN users user ON user.id=gift.sender_user_id
 		LEFT JOIN media_assets asset ON asset.id=user.avatar_asset_id AND asset.status=1
+		LEFT JOIN media_assets effect ON effect.id=gift.effect_asset_id AND effect.status=1
 		WHERE gift.live_room_id=?
 		GROUP BY gift.sender_user_id,user.nickname,user.username,asset.object_key
 		ORDER BY SUM(gift.total_coin) DESC LIMIT 50`, room.ID)

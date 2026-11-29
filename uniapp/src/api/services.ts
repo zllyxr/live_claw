@@ -1120,6 +1120,7 @@ export function sendLiveGift(args: {
   liveUid: string;
   stream: string;
   giftId: string | number;
+  expectedPrice?: string | number;
   giftCount?: string | number;
   clientRequestId: string;
   ispack?: number;
@@ -1134,6 +1135,7 @@ export function sendLiveGift(args: {
     stream: args.stream,
     touids: args.liveUid,
     giftid: args.giftId,
+    expected_unit_price: args.expectedPrice,
     giftcount: giftCount,
     client_request_id: args.clientRequestId,
     ispack: args.ispack || 0,

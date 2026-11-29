@@ -8,6 +8,7 @@ require (
 	github.com/minio/minio-go/v7 v7.0.95
 	github.com/redis/go-redis/v9 v9.16.0
 	golang.org/x/crypto v0.40.0
+	google.golang.org/protobuf v1.36.10
 )
 
 require (

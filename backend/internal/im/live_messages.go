@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zllyxr/live_claw/backend/internal/idgen"
 )
@@ -20,6 +21,7 @@ type TrustedLiveGiftRequest struct {
 	GiftID          int64
 	GiftName        string
 	GiftIcon        string
+	GiftEffect      string
 	GiftCount       int64
 	TotalCoin       int64
 }
@@ -45,8 +47,8 @@ func (s *Service) AppendTrustedLiveGiftTx(
 		request.SenderUserID == request.ReceiverUserID ||
 		request.GiftID < 1 ||
 		request.GiftName == "" ||
-		len(request.GiftName) > 100 ||
-		len(request.GiftIcon) > 1000 ||
+		utf8.RuneCountInString(request.GiftName) > 100 ||
+		len(request.GiftIcon) > 1000 || len(request.GiftEffect) > 1000 ||
 		request.GiftCount < 1 ||
 		request.TotalCoin < 1 {
 		return Message{}, errors.New("invalid trusted live gift")
@@ -131,6 +133,7 @@ func (s *Service) AppendTrustedLiveGiftTx(
 				"giftid":            giftID,
 				"giftname":          request.GiftName,
 				"gifticon":          request.GiftIcon,
+				"giftsvga":          request.GiftEffect,
 				"giftcount":         request.GiftCount,
 				"totalcoin":         request.TotalCoin,
 			},

@@ -54,6 +54,8 @@ export interface LiveSocketGift {
   avatar: string;
   giftName: string;
   giftIcon: string;
+  effectURL: string;
+  orderID: string;
   giftCount: number;
   votes: string;
   raw: Record<string, unknown>;
@@ -535,6 +537,8 @@ export class LiveSocketClient {
       name,
       avatar: displayUrl(asText(message.uhead), "/static/brand/icon-round.webp"),
       giftName,
+      effectURL: displayUrl(asText(gift.giftsvga)),
+      orderID: asText(gift.orderid),
       giftIcon: displayUrl(asText(gift.gifticon), "/static/brand/icon-round.webp"),
       giftCount,
       votes: asText(gift.votestotal || gift.votes),

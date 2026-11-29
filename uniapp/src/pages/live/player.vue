@@ -111,6 +111,9 @@
       <image class="gift-toast-icon" :src="giftToast.icon" mode="aspectFit" />
     </view>
 
+    <!-- @vue-ignore -->
+    <GiftEffect :effect="currentEffect" @finished="finishGiftEffect" />
+
     <view v-if="giftBurst" :key="giftBurst.id" class="gift-burst">
       <image
         v-for="item in giftBurstItems"
@@ -510,6 +513,7 @@
 </template>
 
 <script setup lang="ts">
+import GiftEffect from "@/components/GiftEffect.vue";
 import { computed, nextTick, onUnmounted, ref } from "vue";
 import { onLoad } from "@dcloudio/uni-app";
 // #ifdef APP-PLUS
@@ -607,6 +611,10 @@ const liveSportsRecords = ref<Record<string, unknown>>();
 const liveSportsOption = ref<Record<string, unknown>>();
 const liveSportsAmount = ref("10");
 const giftToast = ref<{ name: string; gift: string; count: number; icon: string }>();
+type GiftAnimation = { order: string; url: string; gift: string; count: number; icon: string };
+const currentEffect = ref<GiftAnimation>();
+const effectQueue: GiftAnimation[] = [];
+const seenGiftOrders = new Set<string>();
 const giftBurst = ref<{ id: number; gift: string; count: number; icon: string }>();
 const messages = ref<LiveSocketChat[]>([]);
 const chatScrollTop = ref(0);
@@ -829,7 +837,7 @@ function handleSocketGift(event: LiveSocketGift) {
     roomVotes.value = event.votes;
   }
   pushChat(event.chat);
-  showGiftToast(event.name, event.giftName, event.giftCount, event.giftIcon);
+  displayConfirmedGift(event.orderID, event.name, event.giftName, event.giftCount, event.giftIcon, event.effectURL);
 }
 
 function disconnectLiveSocket() {
@@ -1392,9 +1400,11 @@ async function openPanel(next: Panel) {
   }
   panel.value = next;
   try {
-    if (next === "gift" && !giftBundle.value) {
+    if (next === "gift") {
+      const previous = selectedGift.value?.id;
+      selectedGift.value = undefined;
       giftBundle.value = await getLiveGiftList(0);
-      selectedGift.value = gifts.value[0];
+      selectedGift.value = gifts.value.find(gift => gift.id === previous) || gifts.value[0];
     }
     if (next === "users") {
       await refreshLiveUsers();
@@ -1561,10 +1571,15 @@ async function sendGift() {
       stream: stream.value,
       giftId: selectedGift.value.id || "",
       giftCount: giftCount.value || 1,
+      expectedPrice: selectedGift.value.needcoin,
       clientRequestId
     });
     if (result?.coin !== undefined && giftBundle.value) {
       giftBundle.value = { ...giftBundle.value, coin: result.coin as string | number };
+    }
+    if (result?.orderid) {
+      displayConfirmedGift(String(result.orderid), userName(getSession().user), String(result.giftname || ""),
+        Number(result.giftcount || 1), displayUrl(String(result.gifticon || "")), displayUrl(String(result.giftsvga || "")));
     }
     uni.showToast({ title: t("live.giftSent"), icon: "none" });
   } catch (error: any) {
@@ -1574,18 +1589,38 @@ async function sendGift() {
   }
 }
 
-function showGiftToast(name: string, gift: string, count: number, icon: string) {
+function displayConfirmedGift(order: string, name: string, gift: string, count: number, icon: string, url: string) {
+  if (order) {
+    if (seenGiftOrders.has(order)) return;
+    seenGiftOrders.add(order);
+    if (seenGiftOrders.size > 512) seenGiftOrders.delete(seenGiftOrders.values().next().value!);
+  }
   giftToast.value = { name, gift, count, icon };
-  giftBurst.value = { id: Date.now(), gift, count, icon };
   if (giftToastTimer) {
     clearTimeout(giftToastTimer);
-  }
-  if (giftBurstTimer) {
-    clearTimeout(giftBurstTimer);
   }
   giftToastTimer = setTimeout(() => {
     giftToast.value = undefined;
   }, 2600);
+  if (url && order) {
+    const effect = { order, url, gift, count, icon };
+    if (!currentEffect.value) currentEffect.value = effect;
+    else if (effectQueue.length < 30) effectQueue.push(effect);
+  } else {
+    showGiftBurst(gift, count, icon);
+  }
+}
+
+function finishGiftEffect(result: { order: string; failed: boolean }) {
+  const effect = currentEffect.value;
+  if (!effect || effect.order !== result.order) return;
+  if (result.failed) showGiftBurst(effect.gift, effect.count, effect.icon);
+  currentEffect.value = effectQueue.shift();
+}
+
+function showGiftBurst(gift: string, count: number, icon: string) {
+  giftBurst.value = { id: Date.now(), gift, count, icon };
+  clearTimeout(giftBurstTimer);
   giftBurstTimer = setTimeout(() => {
     giftBurst.value = undefined;
   }, 2100);

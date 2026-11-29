@@ -31,6 +31,7 @@
     wallet: ["资金管理", "资金审核与流水", "充值、提现、调账及逐场游戏输赢"],
     payments: ["支付管理", "支付通道与充值", "BEpusdt、银行卡收款、充值商品与订单审核"],
     games: ["游戏管理", "游戏与捕鱼场", "固定 300 桌、每桌 4 座，倍率 1 / 5 / 10"],
+    gifts: ["礼物管理", "直播礼物", "管理直播间的礼物图标、送礼特效和星币价格"],
     live: ["抖音直播", "抖音直播间", "v2 仅允许经过审核的抖音 PAGE 直播"],
     lottery: ["彩票管理", "彩种、玩法与期号", "开奖先封盘，所有变更写入审计日志"],
     sports: ["体育管理", "赛事与盘口", "维护赛事、赔率、赛果并提交 Scheduler 结算"],
@@ -151,7 +152,7 @@
   async function api(path, options) {
     const config = Object.assign({ credentials: "same-origin" }, options || {});
     config.headers = Object.assign({}, config.headers || {});
-    if (config.body && typeof config.body !== "string") {
+    if (config.body && typeof config.body !== "string" && !(config.body instanceof FormData)) {
       config.headers["Content-Type"] = "application/json";
       config.body = JSON.stringify(config.body);
     }
@@ -1183,6 +1184,48 @@
     });
   }
 
+  async function giftsView(loadContext) {
+    const path = "/admin/api/live/gifts";
+    const data = await remoteTableData("gifts", path);
+    if (!isCurrentRouteLoad(loadContext)) return;
+    state.cache.gifts = data.items;
+    if (has("live.write")) {
+      actions.insertAdjacentHTML("afterbegin", '<button class="layui-btn" data-action="gift-create">新增礼物</button>');
+    }
+    const rows = table([
+      { label: "PNG 图标", render: row => '<img loading="lazy" width="48" height="48" alt="" src="' +
+          esc(row.icon_url || "/h5/static/live/icon_live_gift.png") + '">' },
+      { label: "礼物名称", render: row => esc(row.name) },
+      { label: "单价（星币）", render: row => formatNumber(row.price_coin) },
+      { label: "全屏特效", render: row => row.effect_url ? "SVGA" : "默认动效" },
+      { label: "排序", render: row => esc(row.sort_order) },
+      { label: "状态", render: row => statusTag(row.status, { 1: ["上架", "ok"], 0: ["下架", ""] }) },
+      { label: "操作", render: row => has("live.write") ? button("编辑", "gift-edit", row.id) : "—" }
+    ], data.items, { key: "gifts", page: data.page, pageSize: data.page_size, total: data.total,
+      hasMore: data.has_more, remote: { path, cacheName: "gifts" } });
+    content.innerHTML = panel("礼物列表", "按名称搜索礼物", rows);
+  }
+
+  function openGiftForm(row) {
+    const createKey = row ? "" : walletAdjustmentRequestID();
+    return openForm(row ? "编辑礼物" : "新增礼物", [
+      { name: "name", label: "礼物名称", required: true, value: row?.name },
+      { name: "price_coin", label: "单价（星币）", type: "number", min: 1, max: 1000000000, step: 1, value: row?.price_coin ?? 1 },
+      { name: "icon", label: "PNG 图标", type: "file", accept: ".png,image/png", help: row ? "留空保留当前图标" : "最多 8 MiB" },
+      { name: "effect", label: "送礼全屏特效", type: "file", accept: ".svga", help: "SVGA 2.x，最多 16 MiB" + (row ? "，留空保留当前特效" : "") },
+      { name: "sort_order", label: "排序（数值大者优先）", type: "number", step: 1, value: row?.sort_order ?? 0 },
+      { name: "status", label: "状态", options: [[0, "下架"], [1, "上架"]], value: row?.status ?? 0 }
+    ], values => {
+      const body = new FormData();
+      Object.entries(values).forEach(([key, value]) => {
+        if (!(value instanceof File) || value.size) body.append(key, value);
+      });
+      if (row) body.set("version", String(row.version));
+      else body.set("gift_key", createKey);
+      return api("/admin/api/live/gifts" + (row ? "/" + encodeURIComponent(row.id) : ""), { method: "POST", body });
+    });
+  }
+
   async function liveView(loadContext) {
     const data = await remoteTableData("live-rooms", "/admin/api/live/rooms");
     if (!isCurrentRouteLoad(loadContext)) return;
@@ -1935,7 +1978,7 @@
 
   const loaders = {
     "agent-teams": agentTeams,
-    dashboard, users, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView,
+    dashboard, users, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView, gifts: giftsView,
     lottery: lotteryView, sports: sportsView, bets: betsView,
     im: imView, app: appView, rbac: rbacView, system: systemView
   };
@@ -3434,6 +3477,8 @@
         }
       }));
     }
+    if (action === "gift-create") return openGiftForm(null);
+    if (action === "gift-edit") return openGiftForm(cached("gifts", id));
     if (action === "live-create") {
       return openLiveRoomForm(null);
     }

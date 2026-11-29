@@ -458,6 +458,7 @@ export interface LiveGift {
   giftname?: string;
   name?: string;
   gifticon?: string;
+  giftsvga?: string;
   needcoin?: string | number;
   [key: string]: unknown;
 }

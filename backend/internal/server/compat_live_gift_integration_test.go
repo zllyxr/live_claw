@@ -253,13 +253,25 @@ func TestLiveGiftAtomicIdempotentIntegration(t *testing.T) {
 	_, _ = db.ExecContext(ctx, "UPDATE im_conversations SET message_seq=0 WHERE id=?", roomNo)
 	_, _ = db.ExecContext(ctx, "UPDATE im_conversation_members SET role=10 WHERE conversation_id=? AND user_id IN (?,?)", roomNo, senderID, targetID)
 
-	first, err := server.createLiveGift(ctx, senderID, room, requestID, giftID, 2)
+	if _, err = server.createLiveGift(ctx, senderID, room, requestID, giftID, 2, 49); !errors.Is(err, errGiftPriceChanged) {
+		t.Fatalf("stale price accepted: %v", err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE live_gifts SET effect_asset_id=? WHERE id=?", avatarID, giftID); err != nil {
+		t.Fatal(err)
+	}
+	first, err := server.createLiveGift(ctx, senderID, room, requestID, giftID, 2, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repeated, err := server.createLiveGift(ctx, senderID, room, requestID, giftID, 2)
+	if _, err = db.ExecContext(ctx, "UPDATE live_gifts SET effect_asset_id=0 WHERE id=?", giftID); err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := server.createLiveGift(ctx, senderID, room, requestID, giftID, 2, 50)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasSuffix(first.GiftEffect, avatarKey) || repeated.GiftEffect != first.GiftEffect {
+		t.Fatal("gift effect snapshot lost")
 	}
 	if repeated.OrderID != first.OrderID || repeated.AvailableCoin != 900 {
 		t.Fatalf("gift retry was not idempotent: first=%#v repeated=%#v", first, repeated)
@@ -277,7 +289,10 @@ func TestLiveGiftAtomicIdempotentIntegration(t *testing.T) {
 	if len(giftPayload.Messages) != 1 || !strings.HasSuffix(fmt.Sprint(giftPayload.Messages[0]["uhead"]), avatarKey) {
 		t.Fatal("trusted gift message lost the sender avatar")
 	}
-	if _, err = server.createLiveGift(ctx, senderID, room, requestID, giftID, 3); !errors.Is(err, errLiveGiftRequestConflict) {
+	if giftPayload.Messages[0]["ct"].(map[string]any)["giftsvga"] != first.GiftEffect {
+		t.Fatal("broadcast lost gift effect")
+	}
+	if _, err = server.createLiveGift(ctx, senderID, room, requestID, giftID, 3, 50); !errors.Is(err, errLiveGiftRequestConflict) {
 		t.Fatalf("idempotency key reuse was not rejected: %v", err)
 	}
 
@@ -314,7 +329,7 @@ func TestLiveGiftAtomicIdempotentIntegration(t *testing.T) {
 		ID: secondRoomID, HostUserID: hostID, RoomNo: roomNoWithoutIM,
 	}
 	if _, err = server.createLiveGift(
-		ctx, senderID, rollbackRoom, rollbackRequestID, giftID, 1,
+		ctx, senderID, rollbackRoom, rollbackRequestID, giftID, 1, 0,
 	); err == nil {
 		t.Fatal("gift without a live IM conversation unexpectedly succeeded")
 	}
