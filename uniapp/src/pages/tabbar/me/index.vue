@@ -41,7 +41,7 @@
               <text class="sex-badge" :class="{ male: sexLabel === '♂' }">{{ sexLabel }}</text>
               <ProfileBadges :profile="user" />
             </view>
-            <text class="id-line">ID:{{ user?.liang_name || user?.id || session.uid }}</text>
+            <text class="id-line">ID:889745{{ user?.liang_name || user?.id || user?.uid || session.uid }}</text>
           </view>
           <text class="profile-arrow">›</text>
         </view>
@@ -129,7 +129,7 @@ const { t } = useI18n();
 const user = ref<UserProfile>();
 const loggedIn = ref(false);
 const favoriteCount = ref<number | undefined>();
-const session = computed(() => getSession());
+const session = ref(getSession());
 
 const services = computed(() => [
   { name: t("me.video"), iconSrc: "/static/icons/svc-video.svg", path: "/pages/video/my" },
@@ -152,6 +152,9 @@ const sexLabel = computed(() => (String(user.value?.sex || "") === "1" ? "♂" :
 const favoriteCountText = computed(() => favoriteCount.value === undefined ? "-" : displayCount(favoriteCount.value));
 
 async function load() {
+  const currentSession = getSession();
+  if (currentSession.uid !== session.value.uid) user.value = undefined;
+  session.value = currentSession;
   loggedIn.value = isLoggedIn();
   if (!loggedIn.value) {
     user.value = undefined;
@@ -164,6 +167,7 @@ async function load() {
       getBaseInfo(),
       getLikeVideos(1).catch(() => undefined)
     ]);
+    if (getSession().uid !== currentSession.uid) return;
     user.value = profile;
     favoriteCount.value = Array.isArray(favorites) ? favorites.length : undefined;
   } catch (error: any) {
