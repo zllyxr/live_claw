@@ -28,7 +28,7 @@ func TestFishingSessionIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { _ = db.Close() })
 	if err = migrations.Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -47,26 +47,7 @@ func TestFishingSessionIntegration(t *testing.T) {
 	}
 	defer redisClient.FlushDB(context.Background()) //nolint:errcheck
 
-	userInsert, err := db.ExecContext(ctx, `
-		INSERT INTO users(username,password_hash,nickname,status)
-		VALUES(?,?,'捕鱼测试用户',1)`,
-		fmt.Sprintf("fishing-test-%d", time.Now().UnixNano()), "integration-test-only",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	userID, err := userInsert.LastInsertId()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		db.ExecContext(context.Background(), "DELETE FROM fishing_checkpoints WHERE session_id IN (SELECT id FROM game_sessions WHERE user_id=?)", userID) //nolint:errcheck
-		db.ExecContext(context.Background(), "DELETE FROM game_sessions WHERE user_id=?", userID)                                                          //nolint:errcheck
-		db.ExecContext(context.Background(), "DELETE FROM wallet_ledger_entries WHERE user_id=?", userID)                                                  //nolint:errcheck
-		db.ExecContext(context.Background(), "DELETE FROM wallet_holds WHERE user_id=?", userID)                                                           //nolint:errcheck
-		db.ExecContext(context.Background(), "DELETE FROM wallet_accounts WHERE user_id=?", userID)                                                        //nolint:errcheck
-		db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", userID)                                                                       //nolint:errcheck
-	}()
+	userID := newFishingTestUser(t, ctx, db)
 	walletService := wallet.New(runtimeDB)
 	if _, err = walletService.Apply(ctx, wallet.ApplyRequest{
 		UserID: userID, Amount: 2000, BusinessType: "test_game_credit", BusinessID: "credit",
@@ -269,6 +250,22 @@ func TestFishingSessionIntegration(t *testing.T) {
 		(!hit.Captured && (rewardEntries != 0 || rewardDelta != 0)) {
 		t.Fatalf("unexpected fishing reward ledger: entries=%d delta=%d hit=%#v", rewardEntries, rewardDelta, hit)
 	}
+	lateHit, err := service.ResolveFishingHit(ctx, launch.SessionID, userID, "empty-water-shot", 1)
+	if err != nil || lateHit.Replayed || lateHit.Balance != settlement.Available+lateHit.Reward {
+		t.Fatalf("settle charged projectile after leaving: %#v %v", lateHit, err)
+	}
+	duplicateHit, err := service.ResolveFishingHit(ctx, launch.SessionID, userID, "empty-water-shot", 1)
+	if err != nil || !duplicateHit.Replayed || duplicateHit.EventSeq != lateHit.EventSeq ||
+		duplicateHit.Balance != lateHit.Balance || duplicateHit.Reward != lateHit.Reward {
+		t.Fatalf("duplicate late hit: %#v %v", duplicateHit, err)
+	}
+	if _, err = service.ResolveFishingHit(ctx, launch.SessionID, userID, "never-fired-command", 1); err == nil {
+		t.Fatal("settled a projectile with no recorded shot")
+	}
+	var closedStatus int
+	if err = db.QueryRowContext(ctx, "SELECT status FROM game_sessions WHERE id=?", launch.SessionID).Scan(&closedStatus); err != nil || closedStatus != 3 {
+		t.Fatalf("late hit changed closed session status: %d %v", closedStatus, err)
+	}
 	legacySessionID, _ := idgen.New()
 	legacyHoldNo, _ := idgen.New()
 	var gameID, venueID int64
@@ -309,4 +306,81 @@ func TestFishingSessionIntegration(t *testing.T) {
 	if legacyStatus != 4 || directWalletMode != 1 {
 		t.Fatalf("legacy status=%d direct wallet mode=%d", legacyStatus, directWalletMode)
 	}
+
+	t.Run("independent players can fire concurrently", func(t *testing.T) {
+		const players, rounds = 8, 10
+		type player struct {
+			userID    int64
+			sessionID string
+		}
+		var group [players]player
+		for i := range group {
+			id := newFishingTestUser(t, ctx, db)
+			if _, err := walletService.Apply(ctx, wallet.ApplyRequest{
+				UserID: id, Amount: 2000, BusinessType: "test_game_credit", BusinessID: "credit",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			session, err := service.EnterFishing(ctx, id, "novice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			group[i] = player{userID: id, sessionID: session.SessionID}
+		}
+		start := make(chan struct{})
+		errs := make(chan error, players)
+		for _, player := range group {
+			go func() {
+				<-start
+				for n := 1; n <= rounds; n++ {
+					command := fmt.Sprintf("parallel-shot-%d", n)
+					shot, err := service.FireFishing(ctx, player.sessionID, player.userID, command, 1, 0)
+					if err != nil {
+						errs <- err
+						return
+					}
+					if shot.Balance != int64(2000-n) {
+						errs <- fmt.Errorf("shot %d: unexpected balance %d", n, shot.Balance)
+						return
+					}
+					if _, err := service.ResolveFishingHit(ctx, player.sessionID, player.userID, command, 0); err != nil {
+						errs <- err
+						return
+					}
+				}
+				errs <- nil
+			}()
+		}
+		close(start)
+		for range group {
+			if err := <-errs; err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
+func newFishingTestUser(t *testing.T, ctx context.Context, db *sql.DB) int64 {
+	t.Helper()
+	userInsert, err := db.ExecContext(ctx, `
+		INSERT INTO users(username,password_hash,nickname,status)
+		VALUES(?,?,'捕鱼测试用户',1)`,
+		fmt.Sprintf("fishing-test-%d", time.Now().UnixNano()), "integration-test-only",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, err := userInsert.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.ExecContext(context.Background(), "DELETE FROM fishing_checkpoints WHERE session_id IN (SELECT id FROM game_sessions WHERE user_id=?)", userID) //nolint:errcheck
+		db.ExecContext(context.Background(), "DELETE FROM game_sessions WHERE user_id=?", userID)                                                          //nolint:errcheck
+		db.ExecContext(context.Background(), "DELETE FROM wallet_ledger_entries WHERE user_id=?", userID)                                                  //nolint:errcheck
+		db.ExecContext(context.Background(), "DELETE FROM wallet_holds WHERE user_id=?", userID)                                                           //nolint:errcheck
+		db.ExecContext(context.Background(), "DELETE FROM wallet_accounts WHERE user_id=?", userID)                                                        //nolint:errcheck
+		db.ExecContext(context.Background(), "DELETE FROM users WHERE id=?", userID)                                                                       //nolint:errcheck
+	})
+	return userID
 }

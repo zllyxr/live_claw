@@ -164,7 +164,8 @@ func (s *Service) FireFishing(
 		bet < 1 || fishMultiplier < 0 || fishMultiplier > 200 {
 		return FishingFireResult{}, errors.New("invalid fishing fire request")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	// The session row serializes commands. Avoid range locks on unrelated players.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return FishingFireResult{}, err
 	}
@@ -213,7 +214,7 @@ func (s *Service) FireFishing(
 	err = tx.QueryRowContext(ctx, `
 		SELECT venue_code,bet_levels,target_rtp_ppm
 		FROM game_venues
-		WHERE id=?`,
+		WHERE id=? FOR SHARE`,
 		venueID,
 	).Scan(&venueCode, &betLevelsJSON, &targetRTPPPM)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -376,7 +377,7 @@ func (s *Service) ResolveFishingHit(
 		return FishingFireResult{}, errors.New("invalid fishing hit request")
 	}
 	resolveID := fishingHitCommandID(commandID)
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return FishingFireResult{}, err
 	}
@@ -398,7 +399,8 @@ func (s *Service) ResolveFishingHit(
 		return FishingFireResult{}, err
 	}
 	now := s.now()
-	if (status != 1 && status != 2) || !expiresAt.After(now) {
+	// A paid shot can hit after the player has explicitly left (status 3).
+	if status != 3 && ((status != 1 && status != 2) || !expiresAt.After(now)) {
 		return FishingFireResult{}, ErrSessionNotFound
 	}
 	if existing, found, existingErr := fishingCheckpointResult(ctx, tx, sessionID, resolveID); existingErr != nil {
@@ -440,7 +442,7 @@ func (s *Service) ResolveFishingHit(
 	err = tx.QueryRowContext(ctx, `
 		SELECT venue_code,target_rtp_ppm
 		FROM game_venues
-		WHERE id=?`,
+		WHERE id=? FOR SHARE`,
 		venueID,
 	).Scan(&venueCode, &targetRTPPPM)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -502,11 +504,9 @@ func (s *Service) ResolveFishingHit(
 	hash := sha256.Sum256(append([]byte(previousHash), payloadJSON...))
 	update, err := tx.ExecContext(ctx, `
 		UPDATE game_sessions
-		SET escrow_balance=?,event_seq=?,
-		    connected_at=IF(status=2,?,connected_at),status=1,disconnected_at=NULL,expires_at=?
-		WHERE id=? AND user_id=? AND status IN (1,2) AND expires_at>?
-		  AND wallet_mode=1 AND escrow_hold_no=''`,
-		nextBalance, nextSeq, now, now.Add(30*time.Minute), sessionID, userID, now,
+		SET escrow_balance=?,event_seq=?,expires_at=IF(status=1,?,expires_at)
+		WHERE id=? AND user_id=?`,
+		nextBalance, nextSeq, now.Add(30*time.Minute), sessionID, userID,
 	)
 	if err != nil {
 		return FishingFireResult{}, err
