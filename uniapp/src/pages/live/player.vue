@@ -112,7 +112,7 @@
     </view>
 
     <!-- @vue-ignore -->
-    <GiftEffect :effect="currentEffect" @finished="finishGiftEffect" />
+    <GiftEffect v-if="currentEffect" :key="currentEffect.order" :effect="currentEffect" @finished="finishGiftEffect" />
 
     <view v-if="giftBurst" :key="giftBurst.id" class="gift-burst">
       <image
@@ -203,7 +203,7 @@
           <scroll-view scroll-y class="gift-body" :show-scrollbar="false">
             <view class="gift-grid">
               <button v-for="gift in gifts" :key="String(gift.id)" class="gift-card" :class="{ active: String(selectedGift?.id || '') === String(gift.id || '') }" @tap="selectedGift = gift">
-                <image class="gift-icon" :src="giftIcon(gift)" mode="aspectFit" />
+                <image class="gift-icon" lazy-load :src="giftIcon(gift)" mode="aspectFit" />
                 <text class="gift-name">{{ gift.giftname || gift.name || t("live.gift") }}</text>
                 <text class="gift-price">{{ t("live.coinAmount", { amount: gift.needcoin || 0 }) }}</text>
               </button>

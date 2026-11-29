@@ -1,5 +1,5 @@
 <template>
-  <view class="gift-effect" :animation="effect" :change:animation="renderer.play" />
+  <view class="gift-effect" :gift-payload="effect" :change:gift-payload="renderer.play" />
 </template>
 
 <script>
