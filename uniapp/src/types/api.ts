@@ -13,6 +13,10 @@ export interface SessionState {
 }
 
 export interface UserProfile {
+  vip_level?: number;
+  vip_icon?: string;
+  official_verified?: boolean;
+  official_icon?: string;
   id?: string;
   uid?: string;
   token?: string;

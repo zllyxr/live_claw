@@ -937,3 +937,8 @@ button > strong,
 .profile-crop-dialog label { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
 .profile-crop-dialog input[type=range] { flex: 1; padding: 0; }
 @media (max-width: 480px) { .profile-image-fields { grid-template-columns: 1fr; } }
+
+.profile-badge-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(165px,1fr)); gap:14px; }
+.profile-badge-card { display:grid; justify-items:start; align-content:start; gap:8px; padding:16px; background:#fff; border:1px solid #dbe2eb; border-radius:8px; }
+.profile-badge-card img { width:96px; height:40px; object-fit:contain; object-position:left center; }
+.profile-badge-card small { color:#536477; }

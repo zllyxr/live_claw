@@ -22,23 +22,27 @@ var (
 )
 
 type updateUserProfileRequest struct {
-	Avatar      *profilePhotoChange `json:"avatar,omitempty"`
-	Background  *profilePhotoChange `json:"background,omitempty"`
-	Username    string              `json:"username"`
-	Nickname    string              `json:"nickname"`
-	CountryCode string              `json:"country_code"`
-	Mobile      string              `json:"mobile"`
-	Email       string              `json:"email"`
+	VIPLevel         *int                `json:"vip_level,omitempty"`
+	OfficialVerified *bool               `json:"official_verified,omitempty"`
+	Avatar           *profilePhotoChange `json:"avatar,omitempty"`
+	Background       *profilePhotoChange `json:"background,omitempty"`
+	Username         string              `json:"username"`
+	Nickname         string              `json:"nickname"`
+	CountryCode      string              `json:"country_code"`
+	Mobile           string              `json:"mobile"`
+	Email            string              `json:"email"`
 }
 
 type editableUserProfile struct {
-	AvatarID     decimalIDInput `json:"avatar_asset_id"`
-	BackgroundID decimalIDInput `json:"background_asset_id"`
-	Username     string         `json:"username"`
-	Nickname     string         `json:"nickname"`
-	CountryCode  string         `json:"country_code"`
-	Mobile       string         `json:"mobile"`
-	Email        string         `json:"email"`
+	VIPLevel         int            `json:"vip_level"`
+	OfficialVerified bool           `json:"official_verified"`
+	AvatarID         decimalIDInput `json:"avatar_asset_id"`
+	BackgroundID     decimalIDInput `json:"background_asset_id"`
+	Username         string         `json:"username"`
+	Nickname         string         `json:"nickname"`
+	CountryCode      string         `json:"country_code"`
+	Mobile           string         `json:"mobile"`
+	Email            string         `json:"email"`
 }
 
 func (request *updateUserProfileRequest) normalize() error {
@@ -49,6 +53,8 @@ func (request *updateUserProfileRequest) normalize() error {
 	request.Email = strings.ToLower(strings.TrimSpace(request.Email))
 
 	switch {
+	case request.VIPLevel != nil && (*request.VIPLevel < 0 || *request.VIPLevel > 18):
+		return errors.New("VIP 等级须为 0 至 18")
 	case !validUserLoginName(request.Username):
 		return errors.New("用户账号不能为空、不能包含空格或控制字符，且最多 120 个字符")
 	case !validUserNickname(request.Nickname):
@@ -183,13 +189,13 @@ func (h *Handler) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 	var before editableUserProfile
 	var beforeMobile, beforeEmail sql.NullString
 	err = tx.QueryRowContext(r.Context(), `
-		SELECT username,nickname,country_code,mobile,email,avatar_asset_id,background_asset_id
+		SELECT username,nickname,country_code,mobile,email,avatar_asset_id,background_asset_id,vip_level,official_verified
 		FROM users
 		WHERE id=?
 		FOR UPDATE`,
 		userID,
 	).Scan(
-		&before.Username, &before.Nickname, &before.CountryCode, &beforeMobile, &beforeEmail, &before.AvatarID, &before.BackgroundID,
+		&before.Username, &before.Nickname, &before.CountryCode, &beforeMobile, &beforeEmail, &before.AvatarID, &before.BackgroundID, &before.VIPLevel, &before.OfficialVerified,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusNotFound, 404, "用户不存在")
@@ -202,6 +208,13 @@ func (h *Handler) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 	before.Mobile = beforeMobile.String
 	before.Email = beforeEmail.String
 	after := request.profile()
+	after.VIPLevel, after.OfficialVerified = before.VIPLevel, before.OfficialVerified
+	if request.VIPLevel != nil {
+		after.VIPLevel = *request.VIPLevel
+	}
+	if request.OfficialVerified != nil {
+		after.OfficialVerified = *request.OfficialVerified
+	}
 	after.AvatarID, after.BackgroundID = before.AvatarID, before.BackgroundID
 	if request.Avatar.conflicts(before.AvatarID) || request.Background.conflicts(before.BackgroundID) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "图片已被更新，请刷新用户列表后重新编辑")
@@ -231,10 +244,10 @@ func (h *Handler) updateUserProfile(w http.ResponseWriter, r *http.Request) {
 
 	_, err = tx.ExecContext(r.Context(), `
 		UPDATE users
-		SET username=?,nickname=?,country_code=?,mobile=?,email=?,avatar_asset_id=?,background_asset_id=?
+		SET username=?,nickname=?,country_code=?,mobile=?,email=?,avatar_asset_id=?,background_asset_id=?,vip_level=?,official_verified=?
 		WHERE id=?`,
 		after.Username, after.Nickname, after.CountryCode,
-		nullableUserField(after.Mobile), nullableUserField(after.Email), after.AvatarID, after.BackgroundID, userID,
+		nullableUserField(after.Mobile), nullableUserField(after.Email), after.AvatarID, after.BackgroundID, after.VIPLevel, after.OfficialVerified, userID,
 	)
 	if err != nil {
 		if message, conflict := userProfileConflictMessage(err); conflict {

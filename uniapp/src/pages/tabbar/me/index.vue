@@ -39,7 +39,7 @@
             <view class="name-row">
               <text class="name">{{ name }}</text>
               <text class="sex-badge" :class="{ male: sexLabel === '♂' }">{{ sexLabel }}</text>
-              <image class="level-medal" :src="medalSrc" mode="aspectFit" />
+              <ProfileBadges :profile="user" />
             </view>
             <text class="id-line">ID:{{ user?.liang_name || user?.id || session.uid }}</text>
           </view>
@@ -121,7 +121,7 @@ import type { UserMenuItem, UserProfile } from "@/types/api";
 import { clearSession, getSession, isLoggedIn } from "@/utils/session";
 import { displayCount } from "@/utils/format";
 import { absolutizeUrl, firstText } from "@/utils/url";
-import { medalForLevel } from "@/utils/level";
+import ProfileBadges from "@/components/ProfileBadges.vue";
 import { useI18n } from "@/i18n";
 
 const { t } = useI18n();
@@ -149,7 +149,6 @@ const name = computed(() => user.value?.user_nicename || user.value?.user_nickna
 const backgroundUrl = computed(() => absolutizeUrl(user.value?.bg_img));
 const avatarUrl = computed(() => absolutizeUrl(firstText(user.value?.avatar_thumb, user.value?.avatar, session.value.user?.avatar_thumb, session.value.user?.avatar)) || "/static/icons/avatar-default.svg");
 const sexLabel = computed(() => (String(user.value?.sex || "") === "1" ? "♂" : "♀"));
-const medalSrc = computed(() => medalForLevel(user.value?.level));
 const favoriteCountText = computed(() => favoriteCount.value === undefined ? "-" : displayCount(favoriteCount.value));
 
 async function load() {
@@ -496,13 +495,6 @@ onPullDownRefresh(() => {
   color: #fff;
   font-size: 22rpx;
   background: rgba(255, 130, 170, 0.9);
-}
-
-.level-medal {
-  width: 46rpx;
-  height: 46rpx;
-  border-radius: 50%;
-  overflow: hidden;
 }
 
 .sex-badge.male {

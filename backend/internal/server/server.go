@@ -491,21 +491,26 @@ func (s *Server) writeLotteryCompat(w http.ResponseWriter, err error, data any) 
 func (s *Server) compatUserProfile(ctx context.Context, userID int64, token string) (map[string]any, error) {
 	var id int64
 	var nickname, signature, avatarKey, backgroundKey string
-	var gender int
+	var gender, vipLevel int
+	var officialVerified bool
+	var vipKey, officialKey string
 	var coin, follows, fans int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT app_user.id,COALESCE(NULLIF(app_user.nickname,''),app_user.username),app_user.gender,app_user.signature,
 		       COALESCE(asset.object_key,''),COALESCE(background.object_key,''),
+		       app_user.vip_level,app_user.official_verified,COALESCE(vip.object_key,''),COALESCE(official.object_key,''),
 		       COALESCE(wallet.available,0),
 		       (SELECT COUNT(*) FROM user_follows WHERE target_user_id=app_user.id),
 		       (SELECT COUNT(*) FROM user_follows WHERE user_id=app_user.id)
 		FROM users app_user
 		LEFT JOIN media_assets asset ON asset.id=app_user.avatar_asset_id AND asset.status=1
 		LEFT JOIN media_assets background ON background.id=app_user.background_asset_id AND background.status=1
+		LEFT JOIN profile_badge_icons vip ON vip.slot=app_user.vip_level
+		LEFT JOIN profile_badge_icons official ON official.slot=19 AND app_user.official_verified=1
 		LEFT JOIN wallet_accounts wallet ON wallet.user_id=app_user.id AND wallet.currency='COIN'
 		WHERE app_user.id=?`,
 		userID,
-	).Scan(&id, &nickname, &gender, &signature, &avatarKey, &backgroundKey, &coin, &fans, &follows)
+	).Scan(&id, &nickname, &gender, &signature, &avatarKey, &backgroundKey, &vipLevel, &officialVerified, &vipKey, &officialKey, &coin, &fans, &follows)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +519,8 @@ func (s *Server) compatUserProfile(ctx context.Context, userID int64, token stri
 		"id": strconv.FormatInt(id, 10), "uid": strconv.FormatInt(id, 10), "token": token,
 		"user_nickname": nickname, "user_nicename": nickname, "userNiceName": nickname,
 		"avatar": avatar, "avatar_thumb": avatar, "sex": strconv.Itoa(gender),
-		"bg_img": s.mediaURL(backgroundKey),
+		"bg_img":    s.mediaURL(backgroundKey),
+		"vip_level": vipLevel, "vip_icon": s.mediaURL(vipKey), "official_verified": officialVerified, "official_icon": s.mediaURL(officialKey),
 		"signature": signature, "coin": strconv.FormatInt(coin, 10), "votes": "0",
 		"follows": strconv.FormatInt(follows, 10), "fans": strconv.FormatInt(fans, 10),
 		"level": "1", "liang": map[string]string{"name": ""}, "liang_name": "",

@@ -7,6 +7,7 @@
         <image class="avatar" :src="avatarUrl" mode="aspectFill" />
         <view class="name-row">
           <text class="name">{{ name }}</text>
+          <ProfileBadges :profile="user" />
           <text class="uid">ID：{{ user?.liang_name || user?.id || uid }}</text>
         </view>
         <text class="signature">{{ user?.signature || t("misc.common.noSignature") }}</text>
@@ -59,6 +60,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { onLoad, onPullDownRefresh, onShow } from "@dcloudio/uni-app";
+import ProfileBadges from "@/components/ProfileBadges.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import { getUserDynamics, getUserHome, setAttention, setBlack } from "@/api/services";
 import type { DynamicItem, UserProfile } from "@/types/api";

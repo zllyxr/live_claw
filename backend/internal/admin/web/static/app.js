@@ -42,7 +42,7 @@
   };
 
   const pageSections = {
-    users: [["users", "用户列表"], ["teams", "团队管理"]],
+    users: [["users", "用户列表"], ["teams", "团队管理"], ["badges", "身份徽章"]],
     wallet: [["ledger", "资金流水"], ["adjustments", "后台调账"],
       ["recharges", "充值订单"], ["withdrawals", "提现订单"]],
     payments: [["channels", "支付通道"], ["banks", "收款银行卡"],
@@ -708,7 +708,30 @@
     content.innerHTML = panel("代理账号", "代理使用独立入口登录；团队前缀与成员不受账号停用影响", agentTable);
   }
 
+  function badgeName(slot) {
+    return slot === 19 ? "官方认证" : "VIP " + slot;
+  }
+
+  function badgeDefault(slot) {
+    return "/h5/static/profile-badges/" + (slot === 19 ? "official" : "vip-" + slot) + ".png";
+  }
+
   async function users(loadContext) {
+    if (loadContext.section === "badges") {
+      const data = await api("/admin/api/profile-badges");
+      if (!isCurrentRouteLoad(loadContext)) return;
+      state.cache.profileBadges = data.items;
+      const cards = data.items.map((row) => {
+        const actions = has("system.write") ?
+          button("上传图标", "badge-upload", row.slot, "layui-btn-primary") +
+          (row.url ? button("恢复默认", "badge-reset", row.slot) : "") : "";
+        return '<div class="profile-badge-card"><img alt="" src="' + esc(row.url || badgeDefault(row.slot)) +
+          '"><strong>' + esc(badgeName(row.slot)) + '</strong><small>' + (row.url ? "自定义图标" : "默认图标") +
+          '</small><div class="row-actions">' + actions + '</div></div>';
+      }).join("");
+      content.innerHTML = sectionBody("users", "badges", {badges: '<div class="profile-badge-grid">' + cards + '</div>'});
+      return;
+    }
     const result = await Promise.all([
       remoteTableData("users", "/admin/api/users"),
       remoteTableData("teams", "/admin/api/teams")
@@ -726,6 +749,7 @@
     const userTable = table([
       { label: "用户", render: (row) => "<strong>" + esc(row.nickname || row.username) +
         "</strong><br><small>ID " + esc(row.id) + " · " + esc(row.username) + "</small>", className: "wrap" },
+      { label: "身份", render: (row) => [row.vip_level ? badgeName(row.vip_level) : "", row.official_verified ? "官方认证" : ""].filter(Boolean).join(" · ") || "—" },
       { label: "联系方式", render: (row) => esc(row.mobile || row.email || "—") },
       { label: "团队", render: (row) => row.team_code ? esc(row.team_code + " · " + row.team_name) : "未分组" },
       { label: "可用 / 冻结", render: (row) => formatNumber(row.available) + " / " + formatNumber(row.frozen) },
@@ -2775,6 +2799,27 @@
       ], (values) => api("/admin/api/agents/" + encodeURIComponent(agentID) + "/team-prefixes/" +
         encodeURIComponent(id) + "/unassign", { method: "POST", body: { reason: values.reason } }));
     }
+    if (action === "badge-upload" || action === "badge-reset") {
+      const badge = (state.cache.profileBadges || []).find((item) => String(item.slot) === String(id));
+      if (!badge) throw new Error("请刷新徽章列表");
+      const reset = action === "badge-reset";
+      const fields = reset ? [] : [{ name: "icon", label: "透明 PNG", type: "file", accept: "image/png", required: true,
+        wide: true, help: "最大 2 MB，宽高不超过 1024 像素。" }];
+      return openForm((reset ? "恢复默认图标 · " : "上传图标 · ") + badgeName(badge.slot), fields, async (values) => {
+        const body = { version: badge.version, reset };
+        if (!reset) {
+          const file = values.icon;
+          if (!file || !file.size || file.size > 2 * 1024 * 1024) throw new Error("请选择不超过 2 MB 的 PNG");
+          body.data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(",")[1]);
+            reader.onerror = () => reject(new Error("读取图标失败"));
+            reader.readAsDataURL(file);
+          });
+        }
+        return api("/admin/api/profile-badges/" + badge.slot, { method: "POST", body });
+      });
+    }
     if (action === "user-edit") {
       const row = cached("users", id);
       if (!row) {
@@ -2785,6 +2830,8 @@
       return openForm("编辑用户资料", [
         { name: "username", label: "登录账号（必填）", value: row.username, wide: true },
         { name: "nickname", label: "昵称", value: row.nickname },
+        { name: "vip_level", label: "VIP 等级", value: row.vip_level, options: [[0, "无 VIP"], ...Array.from({length: 18}, (_, i) => [i+1, badgeName(i+1)])] },
+        { name: "official_verified", label: "官方认证", value: Number(row.official_verified), options: [[0, "未认证"], [1, "已认证"]] },
         { name: "country_code", label: "国家区号", value: row.country_code || "86" },
         { name: "mobile", label: "手机号", value: row.mobile || "" },
         { name: "email", label: "邮箱", type: "email", value: row.email || "", wide: true }
@@ -2820,6 +2867,8 @@
             country_code: countryCode,
             mobile,
             email,
+            ...(Number(values.vip_level) !== row.vip_level ? {vip_level: Number(values.vip_level)} : {}),
+            ...(Boolean(Number(values.official_verified)) !== row.official_verified ? {official_verified: Boolean(Number(values.official_verified))} : {}),
             ...imageChanges
           }
         });
