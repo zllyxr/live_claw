@@ -691,7 +691,6 @@ func (s *Server) compatLiveRank(w http.ResponseWriter, r *http.Request) {
 		FROM live_gift_orders gift
 		JOIN users user ON user.id=gift.sender_user_id
 		LEFT JOIN media_assets asset ON asset.id=user.avatar_asset_id AND asset.status=1
-		LEFT JOIN media_assets effect ON effect.id=gift.effect_asset_id AND effect.status=1
 		WHERE gift.live_room_id=?
 		GROUP BY gift.sender_user_id,user.nickname,user.username,asset.object_key
 		ORDER BY SUM(gift.total_coin) DESC LIMIT 50`, room.ID)
