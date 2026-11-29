@@ -289,7 +289,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	match, err := matchForUpdate(ctx, tx, request.MatchID)
+	match, err := matchForShare(ctx, tx, request.MatchID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &Error{Code: 1003, Message: "赛事不存在或已下架"}
 	}
@@ -404,9 +404,10 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 	var currentMatchStatus string
 	var currentBetCloseAt time.Time
 	var currentMinBet, currentMaxBet int64
+	// Keep the catalog rows stable until the order commits. The API only reads them.
 	if err = insertTx.QueryRowContext(ctx, `
 		SELECT bet_status,settle_status,match_status,bet_close_at,min_bet,max_bet
-		FROM sports_matches WHERE id=? FOR UPDATE`,
+		FROM sports_matches WHERE id=? FOR SHARE`,
 		match.ID,
 	).Scan(
 		&currentBetStatus, &currentSettleStatus, &currentMatchStatus, &currentBetCloseAt,
@@ -436,7 +437,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 			FROM sports_market_options market_option
 			JOIN sports_markets market ON market.id=market_option.market_id
 			WHERE market_option.id=? AND market.id=? AND market.match_id=?
-			FOR UPDATE`,
+			FOR SHARE`,
 			option.ID, option.MarketID, match.ID,
 		).Scan(&marketStatus, &optionStatus, &currentOdds); err != nil {
 			_ = insertTx.Rollback()
@@ -742,7 +743,7 @@ func (s *Service) match(ctx context.Context, rawMatchID string) (matchRecord, er
 	return scanMatch(s.db.QueryRowContext(ctx, query+"public_match_id=?", rawMatchID))
 }
 
-func matchForUpdate(ctx context.Context, tx *sql.Tx, rawMatchID string) (matchRecord, error) {
+func matchForShare(ctx context.Context, tx *sql.Tx, rawMatchID string) (matchRecord, error) {
 	rawMatchID = strings.TrimSpace(rawMatchID)
 	query := `
 		SELECT id,public_match_id,competition,competition_type,home_name,away_name,
@@ -751,9 +752,9 @@ func matchForUpdate(ctx context.Context, tx *sql.Tx, rawMatchID string) (matchRe
 		FROM sports_matches WHERE `
 	var row *sql.Row
 	if numericID, err := strconv.ParseInt(rawMatchID, 10, 64); err == nil && numericID > 0 {
-		row = tx.QueryRowContext(ctx, query+"id=? FOR UPDATE", numericID)
+		row = tx.QueryRowContext(ctx, query+"id=? FOR SHARE", numericID)
 	} else {
-		row = tx.QueryRowContext(ctx, query+"public_match_id=? FOR UPDATE", rawMatchID)
+		row = tx.QueryRowContext(ctx, query+"public_match_id=? FOR SHARE", rawMatchID)
 	}
 	var result matchRecord
 	err := row.Scan(

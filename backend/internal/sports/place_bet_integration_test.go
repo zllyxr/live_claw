@@ -119,7 +119,8 @@ func TestPlaceBetRevalidatesAfterWalletHold(t *testing.T) {
 	}
 	optionID, _ = optionResult.LastInsertId()
 
-	walletService := wallet.New(db)
+	runtimeDB := sportsBetRuntimeDB(t, ctx, db)
+	walletService := wallet.New(runtimeDB)
 	const startingBalance int64 = 1000
 	if _, err = walletService.Apply(ctx, wallet.ApplyRequest{
 		UserID: userID, Amount: startingBalance,
@@ -155,7 +156,7 @@ func TestPlaceBetRevalidatesAfterWalletHold(t *testing.T) {
 	}
 	placeCtx, placeCancel := context.WithTimeout(ctx, 20*time.Second)
 	resultCh := make(chan placeBetResult, 1)
-	service := New(db, walletService)
+	service := New(runtimeDB, walletService)
 	go func() {
 		order, placeErr := service.PlaceBet(placeCtx, BetRequest{
 			UserID: userID, MatchID: publicMatchID, ClientTraceID: traceID,
@@ -475,7 +476,9 @@ func TestPlaceBetRejectsRetryBackedByReleasedHold(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	order, err := fixture.service.PlaceBet(ctx, fixture.request(100))
+	request := fixture.request(100)
+	request.MatchID = strconv.FormatInt(fixture.matchID, 10)
+	order, err := fixture.service.PlaceBet(ctx, request)
 	if order != nil {
 		t.Fatalf("released hold retry created an order: %#v", order)
 	}
@@ -515,6 +518,29 @@ func TestPlaceBetRejectsRetryBackedByReleasedHold(t *testing.T) {
 			"released hold retry changed balance: available=%d frozen=%d",
 			balance.Available, balance.Frozen,
 		)
+	}
+}
+
+func TestPlaceBetSharesCatalogLocksWithOtherReaders(t *testing.T) {
+	fixture := newSportsBetFixture(t, "readers")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reader, err := fixture.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback() //nolint:errcheck
+	var id int64
+	if err := reader.QueryRowContext(ctx, `
+		SELECT opt.id FROM sports_market_options opt
+		JOIN sports_markets market ON market.id=opt.market_id
+		JOIN sports_matches m ON m.id=market.match_id
+		WHERE opt.id=? AND m.id=? FOR SHARE`, fixture.optionID, fixture.matchID,
+	).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.service.PlaceBet(ctx, fixture.request(100)); err != nil {
+		t.Fatalf("PlaceBet while another reader holds the catalog rows: %v", err)
 	}
 }
 
@@ -718,7 +744,8 @@ func newSportsBetFixture(t *testing.T, label string) *sportsBetFixture {
 	}
 	fixture.optionID, _ = optionResult.LastInsertId()
 
-	fixture.wallet = wallet.New(db)
+	runtimeDB := sportsBetRuntimeDB(t, ctx, db)
+	fixture.wallet = wallet.New(runtimeDB)
 	if _, err = fixture.wallet.Apply(ctx, wallet.ApplyRequest{
 		UserID: fixture.userID, Amount: fixture.startingBalance,
 		BusinessType: "test_sports_funds_credit", BusinessID: "credit-" + suffix,
@@ -726,8 +753,22 @@ func newSportsBetFixture(t *testing.T, label string) *sportsBetFixture {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fixture.service = New(db, fixture.wallet)
+	fixture.service = New(runtimeDB, fixture.wallet)
 	return fixture
+}
+
+func sportsBetRuntimeDB(t *testing.T, ctx context.Context, fixtureDB *sql.DB) *sql.DB {
+	t.Helper()
+	dsn := strings.TrimSpace(os.Getenv("CLAW_TEST_API_MYSQL_DSN"))
+	if dsn == "" {
+		return fixtureDB
+	}
+	db, err := database.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }
 
 func (f *sportsBetFixture) request(amount int64) BetRequest {
