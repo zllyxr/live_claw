@@ -342,14 +342,22 @@ func TestPlaceBetRevalidationAndTraceIdempotencyIntegration(t *testing.T) {
 	}
 	issueID, _ = issueResult.LastInsertId()
 
-	walletService := wallet.New(db)
+	runtimeDB := db
+	if runtimeDSN := strings.TrimSpace(os.Getenv("CLAW_TEST_API_MYSQL_DSN")); runtimeDSN != "" {
+		runtimeDB, err = database.Open(ctx, runtimeDSN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = runtimeDB.Close() })
+	}
+	walletService := wallet.New(runtimeDB)
 	if _, err = walletService.Apply(ctx, wallet.ApplyRequest{
 		UserID: userID, Amount: 1_000, BusinessType: "lottery_race_credit",
 		BusinessID: suffix, Description: "彩票并发联调入金",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	service := New(db, walletService, "")
+	service := New(runtimeDB, walletService, "")
 	request := BetRequest{
 		UserID: userID, GameID: gameID, IssueID: issueID,
 		ItemsJSON: fmt.Sprintf(`[{"option_id":%d,"amount":100}]`, optionID),
@@ -582,6 +590,22 @@ func TestPlaceBetRevalidationAndTraceIdempotencyIntegration(t *testing.T) {
 
 	t.Run("concurrent duplicate trace keeps the accepted hold", func(t *testing.T) {
 		service.now = time.Now
+		// Keep another catalog reader active through order creation and revalidation.
+		reader, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Rollback() //nolint:errcheck
+		var lockedOption int64
+		if err := reader.QueryRowContext(ctx, `
+			SELECT opt.id FROM lottery_options opt
+			JOIN lottery_plays play ON play.id=opt.play_id
+			JOIN lottery_games game ON game.id=play.game_id
+			JOIN lottery_issues issue ON issue.game_id=game.id
+			WHERE opt.id=? AND issue.id=? FOR SHARE`, optionID, issueID,
+		).Scan(&lockedOption); err != nil {
+			t.Fatal(err)
+		}
 		idempotentRequest := request
 		idempotentRequest.ClientTraceID = idempotentTrace
 		const workers = 8
