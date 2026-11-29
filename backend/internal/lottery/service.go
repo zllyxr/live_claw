@@ -288,7 +288,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 	var minBet, maxBet int64
 	if err = tx.QueryRowContext(ctx, `
 		SELECT game_code,min_bet,max_bet FROM lottery_games
-		WHERE id=? AND status=1 FOR UPDATE`,
+		WHERE id=? AND status=1 FOR SHARE`,
 		gameID,
 	).Scan(&gameCode, &minBet, &maxBet); errors.Is(err, sql.ErrNoRows) {
 		return nil, &Error{Code: 1003, Message: "游戏不存在或维护中"}
@@ -300,7 +300,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 	var saleClose time.Time
 	if err = tx.QueryRowContext(ctx, `
 		SELECT issue_no,status,sale_close_at FROM lottery_issues
-		WHERE id=? AND game_id=? FOR UPDATE`,
+		WHERE id=? AND game_id=? FOR SHARE`,
 		request.IssueID, gameID,
 	).Scan(&issueNo, &issueStatus, &saleClose); errors.Is(err, sql.ErrNoRows) {
 		return nil, &Error{Code: 1004, Message: "期号不存在"}
@@ -529,7 +529,7 @@ func (s *Service) revalidateBetForInsert(
 	var gameStatus int
 	var minBet, maxBet int64
 	if err := tx.QueryRowContext(ctx, `
-		SELECT status,min_bet,max_bet FROM lottery_games WHERE id=? FOR UPDATE`,
+		SELECT status,min_bet,max_bet FROM lottery_games WHERE id=? FOR SHARE`,
 		gameID,
 	).Scan(&gameStatus, &minBet, &maxBet); errors.Is(err, sql.ErrNoRows) {
 		return &Error{Code: 1003, Message: "游戏不存在或维护中"}
@@ -541,7 +541,7 @@ func (s *Service) revalidateBetForInsert(
 	var saleClose time.Time
 	if err := tx.QueryRowContext(ctx, `
 		SELECT status,sale_close_at FROM lottery_issues
-		WHERE id=? AND game_id=? FOR UPDATE`,
+		WHERE id=? AND game_id=? FOR SHARE`,
 		issueID, gameID,
 	).Scan(&issueStatus, &saleClose); errors.Is(err, sql.ErrNoRows) {
 		return &Error{Code: 1004, Message: "期号不存在"}
@@ -566,7 +566,7 @@ func (s *Service) revalidateBetForInsert(
 		var status int
 		if err := tx.QueryRowContext(ctx, `
 			SELECT status FROM lottery_plays
-			WHERE id=? AND game_id=? FOR UPDATE`,
+			WHERE id=? AND game_id=? FOR SHARE`,
 			playID, gameID,
 		).Scan(&status); errors.Is(err, sql.ErrNoRows) {
 			return &Error{Code: 1007, Message: "玩法选项已失效"}
@@ -585,7 +585,7 @@ func (s *Service) revalidateBetForInsert(
 		var current lockedBetOption
 		if err := tx.QueryRowContext(ctx, `
 			SELECT play_id,status,odds_scaled FROM lottery_options
-			WHERE id=? FOR UPDATE`,
+			WHERE id=? FOR SHARE`,
 			expected.ID,
 		).Scan(
 			&current.PlayID, &current.Status, &current.OddsScaled,
