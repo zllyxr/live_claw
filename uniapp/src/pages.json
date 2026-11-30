@@ -307,7 +307,7 @@
     {
       "path": "pages/video/my",
       "style": {
-        "navigationBarTitleText": "%nav.myVideos%",
+        "navigationBarTitleText": "%nav.myDynamic%",
         "enablePullDownRefresh": true
       }
     },

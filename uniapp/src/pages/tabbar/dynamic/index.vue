@@ -242,6 +242,7 @@ function avatarOf(item: DynamicItem) {
 }
 
 function imageList(item: DynamicItem) {
+  if (Number(item.type) === 2) return [];
   return String(item.thumb || "")
     .split(";")
     .map((image) => absolutizeUrl(image))

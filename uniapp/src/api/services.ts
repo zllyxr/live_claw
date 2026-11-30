@@ -1193,10 +1193,6 @@ export function getLiveUserRank(liveUid: string, stream: string) {
   });
 }
 
-export function getMyVideos(page = 1) {
-  return infoList<VideoItem>("Video.getMyVideo", { p: page });
-}
-
 export function getLikeVideos(page = 1) {
   return infoList<VideoItem>("Video.getLikeVideos", { p: page });
 }

@@ -132,8 +132,7 @@ const favoriteCount = ref<number | undefined>();
 const session = ref(getSession());
 
 const services = computed(() => [
-  { name: t("me.video"), iconSrc: "/static/icons/svc-video.svg", path: "/pages/video/my" },
-  { name: t("tab.dynamic"), iconSrc: "/static/icons/svc-dynamic.svg", path: "/pages/dynamic/my" },
+  { name: t("social.dynamicMy.menu"), iconSrc: "/static/icons/svc-dynamic.svg", path: "/pages/dynamic/my" },
   { name: t("me.income"), iconSrc: "/static/icons/svc-income.svg", path: "/pages/wallet/detail?type=cash" },
   { name: t("me.dailyTask"), iconSrc: "/static/icons/svc-task.svg", path: "/pages/task/index" },
   { name: t("me.roomManage"), iconSrc: "/static/icons/svc-room.svg", path: "/pages/room/manage" }

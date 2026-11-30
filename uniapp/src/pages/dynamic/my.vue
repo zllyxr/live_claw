@@ -3,7 +3,6 @@
     <view class="top-row header">
       <view>
         <text class="title-xl">{{ t("social.dynamicMy.title") }}</text>
-        <text class="sub">{{ t("social.dynamicMy.subtitle") }}</text>
       </view>
       <view class="pill-button" @tap="goPublish">{{ t("social.dynamicMy.publish") }}</view>
     </view>
@@ -11,10 +10,13 @@
     <view v-if="items.length" class="feed">
       <view v-for="item in items" :key="String(item.id || item.dynamicid)" class="feed-card card" @tap="openDetail(item)">
         <text v-if="item.title" class="content">{{ item.title }}</text>
-        <view v-if="imageList(item).length" class="image-grid">
+        <view v-if="Number(item.type) === ACTIVE_TYPES.video" class="video-preview">
+          <image v-if="item.video_thumb" class="video-cover" :src="absolutizeUrl(String(item.video_thumb))" mode="aspectFill" />
+          <text class="video-play">▶ {{ t("social.common.video") }}</text>
+        </view>
+        <view v-else-if="imageList(item).length" class="image-grid">
           <image v-for="image in imageList(item)" :key="image" class="feed-image" :src="image" mode="aspectFill" />
         </view>
-        <image v-else-if="item.video_thumb" class="single-cover" :src="absolutizeUrl(String(item.video_thumb))" mode="aspectFill" />
         <view v-if="item.voice" class="voice-row">
           <text>{{ t("social.common.voice") }} {{ item.length || 0 }}s</text>
         </view>
@@ -25,16 +27,18 @@
         </view>
       </view>
     </view>
+    <view v-else-if="loadError" class="load-error" @tap="load(true)">{{ loadError }} · {{ t("social.dynamicMy.retry") }}</view>
     <EmptyState
       v-else
       :title="loading ? t('social.dynamicMy.loading') : t('social.dynamicMy.empty')"
-      :description="t('social.dynamicMy.emptyDescription')"
+      :description="loading ? '' : t('social.dynamicMy.emptyDescription')"
     />
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref } from "vue";
+import { ACTIVE_TYPES } from "@/constants/config";
 import { onPullDownRefresh, onReachBottom, onShow } from "@dcloudio/uni-app";
 import EmptyState from "@/components/EmptyState.vue";
 import { getUserDynamics } from "@/api/services";
@@ -46,7 +50,10 @@ import { useI18n } from "@/i18n";
 const { t } = useI18n();
 
 const items = ref<DynamicItem[]>([]);
-const page = ref(1);
+let nextPage = 1;
+let owner = "";
+let requestNumber = 0;
+const loadError = ref("");
 const loading = ref(false);
 const finished = ref(false);
 
@@ -62,28 +69,46 @@ function imageList(item: DynamicItem) {
 }
 
 async function load(reset = false) {
-  if (!requireLogin() || loading.value || (finished.value && !reset)) {
+  const uid = getSession().uid;
+  if (uid !== owner) {
+    owner = uid;
+    requestNumber++;
+    items.value = [];
+    loading.value = false;
+    finished.value = false;
+    nextPage = 1;
+    loadError.value = "";
+  }
+  if (!requireLogin() || (!reset && (loading.value || finished.value))) {
     uni.stopPullDownRefresh();
     return;
   }
+  const request = ++requestNumber;
+  const page = reset ? 1 : nextPage;
   loading.value = true;
-  if (reset) {
-    page.value = 1;
-    finished.value = false;
-  }
+  loadError.value = "";
   try {
-    const list = await getUserDynamics(getSession().uid, page.value);
-    items.value = reset ? list : items.value.concat(list);
-    if (!list.length) {
-      finished.value = true;
-    } else {
-      page.value += 1;
-    }
+    const list = await getUserDynamics(uid, page);
+    if (request !== requestNumber || uid !== getSession().uid) return;
+    const seen = new Set((reset ? [] : items.value).map(dynamicId));
+    const fresh = list.filter((item) => {
+      const id = dynamicId(item);
+      if (!id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    items.value = reset ? fresh : [...items.value, ...fresh];
+    finished.value = list.length === 0;
+    nextPage = page + 1;
   } catch (error: any) {
-    uni.showToast({ title: error?.message || t("social.common.dynamicLoadFailed"), icon: "none" });
+    if (request !== requestNumber || uid !== getSession().uid) return;
+    loadError.value = error?.message || t("social.common.dynamicLoadFailed");
+    if (items.value.length) uni.showToast({ title: loadError.value, icon: "none" });
   } finally {
-    loading.value = false;
-    uni.stopPullDownRefresh();
+    if (request === requestNumber) {
+      loading.value = false;
+      uni.stopPullDownRefresh();
+    }
   }
 }
 
@@ -119,11 +144,10 @@ onReachBottom(() => {
   margin-bottom: 24rpx;
 }
 
-.sub {
-  display: block;
-  margin-top: 8rpx;
-  color: var(--ink-3);
-  font-size: 25rpx;
+.load-error {
+  padding: 40rpx 24rpx;
+  text-align: center;
+  color: var(--ink-2);
 }
 
 .feed-card {
@@ -148,17 +172,38 @@ onReachBottom(() => {
   margin-top: 18rpx;
 }
 
-.feed-image,
-.single-cover {
+.feed-image {
   width: 100%;
   height: 208rpx;
   border-radius: 10rpx;
   background: #f1f2f6;
 }
 
-.single-cover {
-  height: 320rpx;
+.video-preview {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 230rpx;
   margin-top: 18rpx;
+  overflow: hidden;
+  border-radius: 10rpx;
+  background: #222735;
+}
+
+.video-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.video-play {
+  position: relative;
+  padding: 8rpx 20rpx;
+  border-radius: 22rpx;
+  color: #fff;
+  background: rgba(0, 0, 0, .56);
 }
 
 .voice-row {

@@ -255,7 +255,9 @@ export default {
         deleteCommentConfirm: "确认删除这条评论？"
       },
       dynamicMy: {
-        title: "我的动态",
+        menu: "动态/视频",
+        retry: "重试",
+        title: "我的动态与视频",
         subtitle: "管理你发布过的内容",
         publish: "发布",
         loading: "正在加载动态",
@@ -574,7 +576,9 @@ export default {
         deleteCommentConfirm: "Delete this comment?"
       },
       dynamicMy: {
-        title: "My posts",
+        menu: "Posts & videos",
+        retry: "Retry",
+        title: "My posts and videos",
         subtitle: "Manage the content you have posted",
         publish: "Post",
         loading: "Loading posts",
@@ -893,7 +897,9 @@ export default {
         deleteCommentConfirm: "このコメントを削除しますか？"
       },
       dynamicMy: {
-        title: "自分の投稿",
+        menu: "投稿・動画",
+        retry: "再試行",
+        title: "自分の投稿・動画",
         subtitle: "投稿したコンテンツを管理",
         publish: "投稿",
         loading: "投稿を読み込み中",
@@ -1212,7 +1218,9 @@ export default {
         deleteCommentConfirm: "이 댓글을 삭제할까요?"
       },
       dynamicMy: {
-        title: "내 게시물",
+        menu: "게시물·동영상",
+        retry: "다시 시도",
+        title: "내 게시물 및 동영상",
         subtitle: "내가 게시한 콘텐츠 관리",
         publish: "게시",
         loading: "게시물 불러오는 중",

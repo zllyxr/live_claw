@@ -491,7 +491,9 @@ const messages = {
       "deleteCommentConfirm": "Xóa nhận xét này?"
     },
     "dynamicMy": {
-      "title": "Bài đăng của tôi",
+      "menu": "Bài đăng và video",
+      "retry": "Thử lại",
+      "title": "Bài đăng và video của tôi",
       "subtitle": "Quản lý nội dung bạn đã đăng",
       "publish": "bài viết",
       "loading": "Đang tải bài viết",

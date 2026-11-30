@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +22,7 @@ type compatPostRow struct {
 	CreatedAt    time.Time
 	Nickname     string
 	AvatarKey    string
-	MediaKeys    string
+	MediaJSON    []byte
 	IsLiked      int
 }
 
@@ -64,12 +66,29 @@ func (s *Server) compatSocial(w http.ResponseWriter, r *http.Request, service st
 	return true
 }
 
+const compatPostSelect = `SELECT post.id,post.user_id,post.post_type,post.content,post.like_count,post.comment_count,
+		       post.created_at,COALESCE(NULLIF(user.nickname,''),user.username),
+		       COALESCE(avatar.object_key,''),
+		       COALESCE((
+		         SELECT JSON_ARRAYAGG(JSON_OBJECT('position',media.sort_order,'id',asset.id,'kind',asset.media_type,'key',asset.object_key))
+		         FROM social_post_media media
+		         JOIN media_assets asset ON asset.id=media.asset_id AND asset.status=1
+		         WHERE media.post_id=post.id
+		       ),JSON_ARRAY()),
+		       EXISTS(
+		         SELECT 1 FROM social_reactions reaction
+		         WHERE reaction.target_type=1 AND reaction.target_id=post.id AND reaction.user_id=?
+		       )`
+
 func (s *Server) queryCompatPosts(
 	ctx context.Context, viewerID int64, mode string, targetUserID int64, page string, videoOnly bool,
 ) ([]map[string]any, error) {
 	limit, offset := compatPage(page)
-	conditions := []string{"post.status=1", "post.visibility=1"}
-	args := make([]any, 0, 8)
+	conditions := []string{"post.status=1"}
+	if mode != "user" || targetUserID != viewerID {
+		conditions = append(conditions, "post.visibility=1")
+	}
+	args := []any{viewerID}
 	joins := ""
 	switch mode {
 	case "follow":
@@ -85,21 +104,8 @@ func (s *Server) queryCompatPosts(
 	if videoOnly {
 		conditions = append(conditions, "post.post_type=2")
 	}
-	args = append(args, viewerID, limit, offset)
-	query := `
-		SELECT post.id,post.user_id,post.post_type,post.content,post.like_count,post.comment_count,
-		       post.created_at,COALESCE(NULLIF(user.nickname,''),user.username),
-		       COALESCE(avatar.object_key,''),
-		       COALESCE((
-		         SELECT GROUP_CONCAT(asset.object_key ORDER BY media.sort_order SEPARATOR ';')
-		         FROM social_post_media media
-		         JOIN media_assets asset ON asset.id=media.asset_id AND asset.status=1
-		         WHERE media.post_id=post.id
-		       ),''),
-		       EXISTS(
-		         SELECT 1 FROM social_reactions reaction
-		         WHERE reaction.target_type=1 AND reaction.target_id=post.id AND reaction.user_id=?
-		       )
+	args = append(args, limit, offset)
+	query := compatPostSelect + `
 		FROM social_posts post ` + joins + `
 		JOIN users user ON user.id=post.user_id AND user.status=1
 		LEFT JOIN media_assets avatar ON avatar.id=user.avatar_asset_id AND avatar.status=1
@@ -115,41 +121,56 @@ func (s *Server) queryCompatPosts(
 		var row compatPostRow
 		if err = rows.Scan(
 			&row.ID, &row.UserID, &row.PostType, &row.Content, &row.LikeCount, &row.CommentCount,
-			&row.CreatedAt, &row.Nickname, &row.AvatarKey, &row.MediaKeys, &row.IsLiked,
+			&row.CreatedAt, &row.Nickname, &row.AvatarKey, &row.MediaJSON, &row.IsLiked,
 		); err != nil {
 			return nil, err
 		}
-		items = append(items, s.compatPostItem(row))
+		item, err := s.compatPostItem(row)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
 	}
 	return items, rows.Err()
 }
 
-func (s *Server) compatPostItem(row compatPostRow) map[string]any {
-	rawKeys := strings.Split(row.MediaKeys, ";")
-	media := make([]string, 0, len(rawKeys))
-	for _, key := range rawKeys {
-		if url := s.mediaURL(key); url != "" {
-			media = append(media, url)
+func (s *Server) compatPostItem(row compatPostRow) (map[string]any, error) {
+	var assets []struct {
+		Position int    `json:"position"`
+		ID       uint64 `json:"id"`
+		Kind     string `json:"kind"`
+		Key      string `json:"key"`
+	}
+	if err := json.Unmarshal(row.MediaJSON, &assets); err != nil {
+		return nil, err
+	}
+	sort.Slice(assets, func(i, j int) bool {
+		if assets[i].Position == assets[j].Position {
+			return assets[i].ID < assets[j].ID
+		}
+		return assets[i].Position < assets[j].Position
+	})
+	var images []string
+	var href, voice string
+	for _, asset := range assets {
+		url := s.mediaURL(asset.Key)
+		switch row.PostType {
+		case 1:
+			images = append(images, url)
+		case 2:
+			if asset.Kind == "video" && href == "" {
+				href = url
+			}
+			if asset.Kind == "image" && len(images) == 0 {
+				images = append(images, url)
+			}
+		case 3:
+			if voice == "" {
+				voice = url
+			}
 		}
 	}
-	thumb := ""
-	href := ""
-	voice := ""
-	switch row.PostType {
-	case 1:
-		thumb = strings.Join(media, ";")
-	case 2:
-		if len(media) > 0 {
-			thumb = media[0]
-		}
-		if len(media) > 1 {
-			href = media[1]
-		}
-	case 3:
-		if len(media) > 0 {
-			voice = media[0]
-		}
-	}
+	thumb := strings.Join(images, ";")
 	user := map[string]any{
 		"id": strconv.FormatInt(row.UserID, 10), "uid": strconv.FormatInt(row.UserID, 10),
 		"user_nicename": row.Nickname, "user_nickname": row.Nickname,
@@ -164,38 +185,26 @@ func (s *Server) compatPostItem(row compatPostRow) map[string]any {
 		"comments": strconv.FormatInt(row.CommentCount, 10), "islike": strconv.Itoa(row.IsLiked),
 		"datetime": row.CreatedAt.Format("2006-01-02 15:04"), "addtime": row.CreatedAt.Unix(),
 		"userinfo": user,
-	}
+	}, nil
 }
 
 func (s *Server) loadCompatPost(ctx context.Context, viewerID, postID int64) (map[string]any, error) {
 	var row compatPostRow
-	err := s.db.QueryRowContext(ctx, `
-		SELECT post.id,post.user_id,post.post_type,post.content,post.like_count,post.comment_count,
-		       post.created_at,COALESCE(NULLIF(user.nickname,''),user.username),
-		       COALESCE(avatar.object_key,''),
-		       COALESCE((
-		         SELECT GROUP_CONCAT(asset.object_key ORDER BY media.sort_order SEPARATOR ';')
-		         FROM social_post_media media
-		         JOIN media_assets asset ON asset.id=media.asset_id AND asset.status=1
-		         WHERE media.post_id=post.id
-		       ),''),
-		       EXISTS(
-		         SELECT 1 FROM social_reactions reaction
-		         WHERE reaction.target_type=1 AND reaction.target_id=post.id AND reaction.user_id=?
-		       )
+	err := s.db.QueryRowContext(ctx, compatPostSelect+`
 		FROM social_posts post
 		JOIN users user ON user.id=post.user_id AND user.status=1
 		LEFT JOIN media_assets avatar ON avatar.id=user.avatar_asset_id AND avatar.status=1
-		WHERE post.id=? AND post.status=1`,
-		viewerID, postID,
+		WHERE post.id=? AND post.status=1 AND (post.visibility=1 OR post.user_id=?
+			OR (post.visibility=2 AND EXISTS(SELECT 1 FROM user_follows f WHERE f.user_id=? AND f.target_user_id=post.user_id)))`,
+		viewerID, postID, viewerID, viewerID,
 	).Scan(
 		&row.ID, &row.UserID, &row.PostType, &row.Content, &row.LikeCount, &row.CommentCount,
-		&row.CreatedAt, &row.Nickname, &row.AvatarKey, &row.MediaKeys, &row.IsLiked,
+		&row.CreatedAt, &row.Nickname, &row.AvatarKey, &row.MediaJSON, &row.IsLiked,
 	)
 	if err != nil {
 		return nil, err
 	}
-	return s.compatPostItem(row), nil
+	return s.compatPostItem(row)
 }
 
 func (s *Server) compatPostList(w http.ResponseWriter, r *http.Request, mode string, targetUserID int64) {

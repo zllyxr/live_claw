@@ -2,8 +2,8 @@
   "name": "星域",
   "appid": "__UNI__D917A6C",
   "description": "星域 uni-app Android MVP",
-  "versionName": "8.2.11",
-  "versionCode": "227",
+  "versionName": "8.2.12",
+  "versionCode": "228",
   "vueVersion": "3",
   "transformPx": false,
   "h5": {
