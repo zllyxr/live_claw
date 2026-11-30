@@ -51,6 +51,7 @@ button > strong,
 .sidebar .layui-nav { width: auto; background: transparent; }
 .menu-group { padding: 18px 12px 8px; color: #8390aa; font-size: 12px; text-transform: uppercase; letter-spacing: .1em; }
 .menu-item { display: block; padding: 11px 13px; margin: 3px 0; border-radius: 9px; color: #cbd5e7; transition: .18s ease; }
+.menu-item[hidden] { display: none; }
 .menu-item:hover, .menu-item.active { color: white; background: rgba(255,255,255,.1); }
 .admin-shell { width: calc(100% - 232px); margin-left: 232px; }
 .topbar { height: 68px; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; border-bottom: 1px solid var(--line); background: var(--surface); }

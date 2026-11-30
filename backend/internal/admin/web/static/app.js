@@ -131,7 +131,10 @@
   }
 
   function has(permission) {
-    return Boolean(state.me && state.me.permissions && state.me.permissions.includes(permission));
+    const grants = state.me && state.me.permissions || [];
+    return grants.includes(permission) ||
+      (permission === "live.rooms.read" && grants.includes("live.read")) ||
+      (permission === "live.rooms.write" && grants.includes("live.write"));
   }
 
   function apiPath(path) {
@@ -1230,7 +1233,7 @@
     const data = await remoteTableData("live-rooms", "/admin/api/live/rooms");
     if (!isCurrentRouteLoad(loadContext)) return;
     state.cache.live = data.items;
-    if (has("live.write")) {
+    if (has("live.rooms.write")) {
       actions.insertAdjacentHTML("afterbegin",
         '<button class="layui-btn" data-action="live-create">新增抖音房间</button>');
     }
@@ -1249,7 +1252,7 @@
       { label: "状态", render: (row) => statusTag(row.status, {
         0: ["离线", "warn"], 1: ["在线", "ok"], 2: ["停用", "bad"]
       }) },
-      { label: "操作", render: (row) => has("live.write") ? button("编辑", "live-edit", row.id) : "—" }
+      { label: "操作", render: (row) => has("live.rooms.write") ? button("编辑", "live-edit", row.id) : "—" }
     ], data.items, {
       key: "live-rooms",
       page: data.page,
@@ -4491,6 +4494,11 @@
     document.querySelectorAll("[data-permission]").forEach((item) => {
       item.hidden = !has(item.dataset.permission);
     });
+    const defaultItem = document.querySelector('.menu-item[href="#' + consoleConfig.defaultRoute + '"]');
+    if (defaultItem && defaultItem.hidden) {
+      const firstAllowed = document.querySelector(".menu-item:not([hidden])");
+      if (firstAllowed) consoleConfig.defaultRoute = firstAllowed.hash.slice(1);
+    }
     return loadRoute();
   }).catch(errorPanel);
 })();

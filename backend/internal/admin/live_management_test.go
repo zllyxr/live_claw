@@ -2,6 +2,8 @@ package admin
 
 import (
 	"testing"
+
+	"github.com/zllyxr/live_claw/backend/internal/adminauth"
 )
 
 func TestNormalizeDouyinPage(t *testing.T) {
@@ -57,5 +59,27 @@ func TestAdminMediaAssetURL(t *testing.T) {
 	handler := &Handler{mediaBaseURL: "/media"}
 	if actual := handler.mediaAssetURL("claw-public", "users/1/avatar name.webp"); actual != "/media/claw-public/users/1/avatar%20name.webp" {
 		t.Fatalf("unexpected media URL: %q", actual)
+	}
+}
+
+func TestLiveRoomPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		grant, requested string
+		want             bool
+	}{
+		{"live.read", "live.rooms.read", true},
+		{"live.write", "live.rooms.write", true},
+		{"live.rooms.read", "live.rooms.read", true},
+		{"live.rooms.write", "live.rooms.write", true},
+		{"live.rooms.read", "live.rooms.write", false},
+		{"live.rooms.write", "live.write", false},
+		{"live.rooms.read", "live.read", false},
+		{"live.rooms.write", "wallet.adjust", false},
+		{"", "live.rooms.read", false},
+	} {
+		admin := adminauth.Admin{Permissions: []string{tc.grant}}
+		if got := hasPermission(admin, tc.requested); got != tc.want {
+			t.Errorf("grant %q checking %q = %v, want %v", tc.grant, tc.requested, got, tc.want)
+		}
 	}
 }

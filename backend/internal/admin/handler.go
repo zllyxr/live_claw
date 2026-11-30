@@ -230,10 +230,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/live/gifts", h.requireAPI("live.read", false, h.listGifts))
 	mux.HandleFunc("POST /admin/api/live/gifts", h.requireAPI("live.write", true, h.saveGift))
 	mux.HandleFunc("POST /admin/api/live/gifts/{id}", h.requireAPI("live.write", true, h.saveGift))
-	mux.HandleFunc("GET /admin/api/live/rooms", h.requireAPI("live.read", false, h.listLiveRooms))
-	mux.HandleFunc("GET /admin/api/live/hosts", h.requireAPI("live.write", false, h.listLiveHosts))
-	mux.HandleFunc("POST /admin/api/live/rooms", h.requireAPI("live.write", true, h.createLiveRoom))
-	mux.HandleFunc("POST /admin/api/live/rooms/{id}", h.requireAPI("live.write", true, h.updateLiveRoom))
+	mux.HandleFunc("GET /admin/api/live/rooms", h.requireAPI("live.rooms.read", false, h.listLiveRooms))
+	mux.HandleFunc("GET /admin/api/live/hosts", h.requireAPI("live.rooms.write", false, h.listLiveHosts))
+	mux.HandleFunc("POST /admin/api/live/rooms", h.requireAPI("live.rooms.write", true, h.createLiveRoom))
+	mux.HandleFunc("POST /admin/api/live/rooms/{id}", h.requireAPI("live.rooms.write", true, h.updateLiveRoom))
 	mux.HandleFunc("GET /admin/api/lottery/catalog", h.requireAPI("lottery.read", false, h.listLotteryCatalog))
 	mux.HandleFunc("POST /admin/api/lottery/categories", h.requireAPI("lottery.write", true, h.createLotteryCategory))
 	mux.HandleFunc("POST /admin/api/lottery/categories/{id}", h.requireAPI("lottery.write", true, h.updateLotteryCategory))
@@ -526,7 +526,9 @@ func sessionToken(r *http.Request) string {
 
 func hasPermission(adminUser adminauth.Admin, permission string) bool {
 	for _, granted := range adminUser.Permissions {
-		if granted == permission {
+		if granted == permission ||
+			(permission == "live.rooms.read" && granted == "live.read") ||
+			(permission == "live.rooms.write" && granted == "live.write") {
 			return true
 		}
 	}
