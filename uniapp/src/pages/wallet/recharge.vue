@@ -25,7 +25,7 @@
         @tap="selectedRuleIndex = index"
       >
         <text class="rule-coin">{{ coinOf(rule) }} {{ t("commerce.common.coin") }}</text>
-        <text class="rule-money">¥{{ rule.money || "0" }}</text>
+        <text class="rule-money">{{ rule.fiat_currency }} {{ rule.money || "0" }}</text>
         <text v-if="Number(rule.give || 0) > 0" class="give">{{ t("commerce.recharge.bonus") }} {{ rule.give }}</text>
       </view>
     </view>
@@ -46,7 +46,7 @@
         :key="String(pay.id || index)"
         class="pay-row"
         :class="{ active: selectedPayIndex === index }"
-        @tap="selectedPayIndex = index"
+        @tap="selectPay(index)"
       >
         <image class="pay-icon" :src="payIcon(pay)" mode="aspectFit" />
         <view class="pay-main">
@@ -142,10 +142,14 @@ const walletUID = ref("");
 let pendingRequestSequence = 0;
 let walletRequestSequence = 0;
 
-const rules = computed(() => parseList<WalletRule>(wallet.value?.rules));
 const payMethods = computed(() => parseList<WalletPayMethod>(wallet.value?.paylist));
-const selectedRule = computed(() => rules.value[selectedRuleIndex.value]);
 const selectedPay = computed(() => payMethods.value[selectedPayIndex.value]);
+const rules = computed(() => {
+  const catalog = parseList<WalletRule>(wallet.value?.rules);
+  const currency = selectedPay.value?.fiat_currency;
+  return currency ? catalog.filter(rule => rule.fiat_currency === currency) : catalog;
+});
+const selectedRule = computed(() => rules.value[selectedRuleIndex.value]);
 const noAvailablePayment = computed(
   () =>
     !loading.value &&
@@ -328,6 +332,12 @@ function currentUID() {
   return String(getSession().uid || "");
 }
 
+function selectPay(index: number) {
+  const previousCurrency = selectedPay.value?.fiat_currency;
+  selectedPayIndex.value = index;
+  if (selectedPay.value?.fiat_currency !== previousCurrency) selectedRuleIndex.value = 0;
+}
+
 function openPaymentUrl(url: string, title = "") {
   if (openPaymentCashier(url, title || t("commerce.recharge.payment"))) {
     return true;
@@ -359,14 +369,11 @@ async function load() {
     }
     wallet.value = nextWallet;
     walletUID.value = uid;
-    selectedRuleIndex.value = Math.min(
-      selectedRuleIndex.value,
-      Math.max(0, parseList(nextWallet?.rules).length - 1)
-    );
     selectedPayIndex.value = Math.min(
       selectedPayIndex.value,
       Math.max(0, parseList(nextWallet?.paylist).length - 1)
     );
+    selectedRuleIndex.value = Math.min(selectedRuleIndex.value, Math.max(0, rules.value.length - 1));
   } catch (error: any) {
     if (currentUID() === uid && requestSequence === walletRequestSequence) {
       uni.showToast({ title: error?.message || t("commerce.recharge.configLoadFailed"), icon: "none" });

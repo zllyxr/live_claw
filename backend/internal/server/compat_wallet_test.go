@@ -90,9 +90,10 @@ func compatWalletTestDB(t *testing.T, query compatWalletQueryFunc) *sql.DB {
 
 func TestCompatWalletBalanceReturnsSixEnabledProductsWhenPayListIsEmpty(t *testing.T) {
 	productRows := make([][]driver.Value, 0, 6)
+	currencies := []string{"USD", "CNY", "EUR", "GBP", "USD", "CNY"}
 	for index, coin := range []int64{10, 100, 3000, 9800, 38800, 58800} {
 		productRows = append(productRows, []driver.Value{
-			int64(index + 1), coin, coin * 100, int64(0), int64(2),
+			int64(index + 1), coin, coin * 100, int64(0), int64(2), currencies[index],
 		})
 	}
 	var productQuery string
@@ -109,11 +110,11 @@ func TestCompatWalletBalanceReturnsSixEnabledProductsWhenPayListIsEmpty(t *testi
 		case strings.Contains(query, "FROM recharge_products product"):
 			productQuery = query
 			return &compatWalletTestRows{
-				columns: []string{"id", "coin_amount", "amount_minor", "bonus_coin", "currency_scale"},
+				columns: []string{"id", "coin_amount", "amount_minor", "bonus_coin", "currency_scale", "fiat_currency"},
 				values:  productRows,
 			}, nil
 		case strings.Contains(query, "FROM payment_channels"):
-			return &compatWalletTestRows{columns: []string{"channel_key", "name"}}, nil
+			return &compatWalletTestRows{columns: []string{"channel_key", "name", "currency"}}, nil
 		default:
 			return nil, errors.New("unexpected query")
 		}
@@ -138,6 +139,11 @@ func TestCompatWalletBalanceReturnsSixEnabledProductsWhenPayListIsEmpty(t *testi
 	rules := balance["rules"].([]map[string]any)
 	if len(rules) != 6 {
 		t.Fatalf("got %d recharge tiers, want 6: %#v", len(rules), rules)
+	}
+	for index, rule := range rules {
+		if rule["fiat_currency"] != currencies[index] {
+			t.Errorf("tier %d currency = %v, want %s", index, rule["fiat_currency"], currencies[index])
+		}
 	}
 	if rules[0]["coin"] != int64(10) || rules[0]["money"] != "10.00" ||
 		rules[5]["coin"] != int64(58800) || rules[5]["money"] != "58800.00" {
@@ -237,7 +243,7 @@ func TestCompatWalletBalanceWithoutEnabledChannelsIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if payList := balance["paylist"].([]map[string]any); len(payList) != 1 || payList[0]["id"] != channelKey {
+	if payList := balance["paylist"].([]map[string]any); len(payList) != 1 || payList[0]["id"] != channelKey || payList[0]["fiat_currency"] != "TST" {
 		t.Fatalf("enabled test channel is missing from paylist: %#v", payList)
 	}
 	for id := range enabledIDs {

@@ -546,25 +546,25 @@ func compatWalletBalance(ctx context.Context, db compatWalletQuerier, userID int
 		return nil, err
 	}
 	channelRows, err := db.QueryContext(ctx, `
-		SELECT channel_key,name FROM payment_channels WHERE status=1 ORDER BY sort_order DESC,id`)
+		SELECT channel_key,name,currency FROM payment_channels WHERE status=1 ORDER BY sort_order DESC,id`)
 	if err != nil {
 		return nil, err
 	}
 	defer channelRows.Close()
 	payList := make([]map[string]any, 0, 4)
 	for channelRows.Next() {
-		var key, name string
-		if err = channelRows.Scan(&key, &name); err != nil {
+		var key, name, currency string
+		if err = channelRows.Scan(&key, &name, &currency); err != nil {
 			return nil, err
 		}
-		payList = append(payList, map[string]any{"id": key, "name": name, "thumb": "", "href": ""})
+		payList = append(payList, map[string]any{"id": key, "name": name, "fiat_currency": currency, "thumb": "", "href": ""})
 	}
 	if err = channelRows.Err(); err != nil {
 		return nil, err
 	}
 	productRows, err := db.QueryContext(ctx, `
 		SELECT product.id,product.coin_amount,product.amount_minor,
-		       product.bonus_coin,product.currency_scale
+		       product.bonus_coin,product.currency_scale,product.fiat_currency
 		FROM recharge_products product
 		WHERE product.status=1
 		  AND (
@@ -593,13 +593,14 @@ func compatWalletBalance(ctx context.Context, db compatWalletQuerier, userID int
 	for productRows.Next() {
 		var id, coinAmount, amountMinor, bonus int64
 		var scale int
-		if err = productRows.Scan(&id, &coinAmount, &amountMinor, &bonus, &scale); err != nil {
+		var currency string
+		if err = productRows.Scan(&id, &coinAmount, &amountMinor, &bonus, &scale, &currency); err != nil {
 			return nil, err
 		}
 		rules = append(rules, map[string]any{
 			"id": id, "coin": coinAmount, "money_minor": amountMinor,
 			"money":          formatMinorAmount(amountMinor, scale),
-			"currency_scale": scale, "give": bonus,
+			"currency_scale": scale, "fiat_currency": currency, "give": bonus,
 		})
 	}
 	if err = productRows.Err(); err != nil {

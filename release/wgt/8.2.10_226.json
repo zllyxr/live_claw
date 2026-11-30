@@ -1,0 +1,8 @@
+{
+  "note": "充值档位与明细显示实际计价币种，USDT 美元档位显示 USD。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9103731,
+  "sha256": "af2c3797c128bbf91410b7530f0ebfab15b1707912630b6d1efd82e7760abd6f"
+}

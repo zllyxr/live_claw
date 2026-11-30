@@ -41,7 +41,7 @@
           <view>
             <text>{{ t("commerce.walletDetail.paymentAmount") }}</text>
             <text>
-              {{ textOf(row, ["fiat_currency", "currency"], "CNY") }}
+              {{ textOf(row, ["fiat_currency", "currency"]) }}
               {{ textOf(row, ["money", "amount"], "0") }}
             </text>
           </view>

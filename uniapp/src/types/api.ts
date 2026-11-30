@@ -55,6 +55,7 @@ export interface CountryCodeGroup {
 }
 
 export interface WalletRule {
+  fiat_currency?: string;
   id?: string | number;
   coin?: string | number;
   money?: string | number;
@@ -69,6 +70,7 @@ export interface WalletRule {
 }
 
 export interface WalletPayMethod {
+  fiat_currency?: string;
   id?: "ali" | "wx" | "paypal" | "usdt" | "balance" | string;
   name?: string;
   thumb?: string;
