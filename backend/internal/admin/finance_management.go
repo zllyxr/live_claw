@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zllyxr/live_claw/backend/internal/httpx"
+	"github.com/zllyxr/live_claw/backend/internal/userlevel"
 	"github.com/zllyxr/live_claw/backend/internal/wallet"
 )
 
@@ -238,6 +239,10 @@ func (h *Handler) markRechargePaid(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "更新充值订单失败")
+		return
+	}
+	if err = userlevel.PromotePaid(r.Context(), tx, userID); err != nil {
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "应用充值等级失败")
 		return
 	}
 	if err = auditAdmin(

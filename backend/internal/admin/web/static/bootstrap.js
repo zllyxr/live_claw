@@ -4,7 +4,7 @@
 
   function loadApplication() {
     var script = document.createElement("script");
-    script.src = "/admin/static/app.js?v=20261130-xvlive";
+    script.src = "/admin/static/app.js?v=20261130-recharge-levels";
     script.async = false;
     document.body.appendChild(script);
   }

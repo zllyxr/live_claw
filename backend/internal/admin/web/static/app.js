@@ -26,6 +26,7 @@
   const pages = {
     "agent-teams": ["团队前缀", "团队前缀", "管理团队前缀、成员与独立团队后台账号"],
     dashboard: ["数据统计", "平台概览", "关键业务数据、资金与待处理事项"],
+    levels: ["等级管理", "VIP 等级管理", "充值到账后按累计基础星币升级。赠币和后台调账不计入门槛。"],
     users: ["用户管理", "用户与团队", "账号状态、团队归属和邀请码体系"],
     agents: ["代理管理", "代理账号与团队前缀", "独立代理端授权及团队前缀归属"],
     wallet: ["资金管理", "资金审核与流水", "充值、提现、调账及逐场游戏输赢"],
@@ -710,6 +711,49 @@
       remote: { path: "/admin/api/agents", cacheName: "agents" }
     });
     content.innerHTML = panel("代理账号", "代理使用独立入口登录；团队前缀与成员不受账号停用影响", agentTable);
+  }
+
+  async function rechargeLevelsView(loadContext) {
+    const policy = await api("/admin/api/recharge-levels");
+    if (!isCurrentRouteLoad(loadContext)) return;
+    state.cache.rechargeLevels = policy;
+    const rows = Array.from({length: 18}, (_, i) => {
+      const level = i + 1;
+      return policy.rules.find((rule) => rule.level === level) || { level, coins: "" };
+    });
+    const columns = [
+      { label: "VIP 等级", render: (row) => "<strong>" + esc(badgeName(row.level)) + "</strong>" },
+      { label: "累计基础星币", render: (row) => row.coins ? esc(BigInt(row.coins).toLocaleString("zh-CN")) : "—" },
+      { label: "自动升级", render: (row) => statusTag(row.coins ? 1 : 0, {1: ["已启用", "ok"], 0: ["未设置", ""]}) }
+    ];
+    if (has("system.write")) columns.push({ label: "操作", render: (row) =>
+      '<div class="row-actions">' + button(row.coins ? "编辑门槛" : "设置门槛", "level-edit", row.level) +
+      (row.coins ? button("停用", "level-remove", row.level) : "") + "</div>" });
+    content.innerHTML = panel("升级门槛", "保存后计入历史已到账充值。已获得的充值 VIP 永久保留，用户显示手动 VIP 和充值 VIP 中较高的一档。",
+      table(columns, rows, { key: "recharge-levels", pageSize: 20 }));
+  }
+
+  function editRechargeLevel(action, id) {
+    const policy = state.cache.rechargeLevels;
+    const level = Number(id);
+    if (!Number.isInteger(level) || level < 1 || level > 18) throw new Error("VIP 等级无效");
+    const otherRules = policy.rules.filter((r) => r.level !== level);
+    const save = (rules) => api("/admin/api/recharge-levels", {
+      method: "POST", body: { version: policy.version, rules }
+    });
+    if (action === "level-remove") {
+      return openForm("停用 " + badgeName(level) + " 的充值门槛", [
+        { name: "impact", label: "生效范围", value: "停止通过此门槛升级，已获得的 VIP 保留。", readonly: true, wide: true }
+      ], () => save(otherRules), { submitLabel: "停用门槛" });
+    }
+    const rule = policy.rules.find((r) => r.level === level);
+    return openForm("设置 " + badgeName(level) + " 充值门槛", [
+      { name: "coins", label: "累计基础星币", value: rule?.coins || "", inputmode: "numeric", required: true,
+        wide: true, help: "按充值订单的基础星币累计，达到门槛即升级。" }
+    ], (values) => {
+      const coins = requireDecimalEntityID(values.coins, "星币门槛");
+      return save([...otherRules, { level, coins }]);
+    });
   }
 
   function badgeName(slot) {
@@ -1982,7 +2026,7 @@
 
   const loaders = {
     "agent-teams": agentTeams,
-    dashboard, users, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView, gifts: giftsView,
+    dashboard, users, levels: rechargeLevelsView, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView, gifts: giftsView,
     lottery: lotteryView, sports: sportsView, bets: betsView,
     im: imView, app: appView, rbac: rbacView, system: systemView
   };
@@ -2694,6 +2738,7 @@
       return;
     }
     if (action === "refresh") return loadRoute();
+    if (["level-edit", "level-remove"].includes(action)) return editRechargeLevel(action, id);
     if (action === "agent-team-generate") {
       return mutateAndRefresh("/admin/api/team-prefixes", { method: "POST" }, "团队前缀已生成");
     }
@@ -2885,7 +2930,8 @@
       return openForm("编辑用户资料", [
         { name: "username", label: "登录账号（必填）", value: row.username, wide: true },
         { name: "nickname", label: "昵称", value: row.nickname },
-        { name: "vip_level", label: "VIP 等级", value: row.vip_level, options: [[0, "无 VIP"], ...Array.from({length: 18}, (_, i) => [i+1, badgeName(i+1)])] },
+        { name: "vip_level", label: "手动 VIP 等级", value: row.manual_vip_level,
+          help: "充值 VIP " + row.recharge_vip_level + "，当前显示 VIP " + row.vip_level + "。", options: [[0, "无 VIP"], ...Array.from({length: 18}, (_, i) => [i+1, badgeName(i+1)])] },
         { name: "official_verified", label: "官方认证", value: Number(row.official_verified), options: [[0, "未认证"], [1, "已认证"]] },
         { name: "country_code", label: "国家区号", value: row.country_code || "86" },
         { name: "mobile", label: "手机号", value: row.mobile || "" },
@@ -2922,7 +2968,7 @@
             country_code: countryCode,
             mobile,
             email,
-            ...(Number(values.vip_level) !== row.vip_level ? {vip_level: Number(values.vip_level)} : {}),
+            ...(Number(values.vip_level) !== row.manual_vip_level ? {vip_level: Number(values.vip_level)} : {}),
             ...(Boolean(Number(values.official_verified)) !== row.official_verified ? {official_verified: Boolean(Number(values.official_verified))} : {}),
             ...imageChanges
           }

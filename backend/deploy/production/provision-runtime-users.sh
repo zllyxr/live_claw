@@ -56,6 +56,7 @@ ALTER USER 'claw_api'@'%' IDENTIFIED BY '${MYSQL_API_PASSWORD}';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'claw_api'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`app_releases\` TO 'claw_api'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`profile_badge_icons\` TO 'claw_api'@'%';
+GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`vip_recharge_policy\` TO 'claw_api'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`daily_tasks\` TO 'claw_api'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`game_venues\` TO 'claw_api'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`games\` TO 'claw_api'@'%';

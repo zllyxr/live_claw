@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zllyxr/live_claw/backend/internal/idgen"
+	"github.com/zllyxr/live_claw/backend/internal/userlevel"
 	"github.com/zllyxr/live_claw/backend/internal/wallet"
 )
 
@@ -232,6 +233,11 @@ func (s *Service) HandleBEpusdtCallback(
 	)
 	if err != nil {
 		return CallbackResult{}, fmt.Errorf("update recharge from callback: %w", err)
+	}
+	if targetStatus == OrderStatusPaid && callback.Status == 2 {
+		if err = userlevel.PromotePaid(ctx, tx, order.UserID); err != nil {
+			return CallbackResult{}, fmt.Errorf("apply recharge level: %w", err)
+		}
 	}
 	_, err = tx.ExecContext(ctx, `
 		UPDATE payment_callback_events

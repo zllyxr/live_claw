@@ -14,6 +14,7 @@ import (
 	"github.com/zllyxr/live_claw/backend/internal/bankpayment"
 	"github.com/zllyxr/live_claw/backend/internal/httpx"
 	"github.com/zllyxr/live_claw/backend/internal/storage"
+	"github.com/zllyxr/live_claw/backend/internal/userlevel"
 	"github.com/zllyxr/live_claw/backend/internal/wallet"
 )
 
@@ -642,6 +643,10 @@ func (h *Handler) reviewBankRechargeProof(w http.ResponseWriter, r *http.Request
 	}
 	if _, err = tx.ExecContext(r.Context(), `UPDATE recharge_orders SET status=2,paid_at=COALESCE(paid_at,CURRENT_TIMESTAMP(3)),failure_reason='' WHERE id=?`, orderID); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "更新充值订单失败")
+		return
+	}
+	if err = userlevel.PromotePaid(r.Context(), tx, userID); err != nil {
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "应用充值等级失败")
 		return
 	}
 	if err = auditAdmin(r.Context(), tx, r, "payment.bank_recharge.approve", "recharge_order", orderID,

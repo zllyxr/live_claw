@@ -177,6 +177,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/api/app/releases/{id}/pause", h.requireAPI("app.write", true, h.pauseAppRelease))
 	mux.HandleFunc("POST /admin/api/app/releases/{id}/resume", h.requireAPI("app.write", true, h.resumeAppRelease))
 	mux.HandleFunc("POST /admin/api/app/releases/{id}/archive", h.requireAPI("app.write", true, h.archiveAppRelease))
+	mux.HandleFunc("GET /admin/api/recharge-levels", h.requireAPI("users.read", false, h.listRechargeLevels))
+	mux.HandleFunc("POST /admin/api/recharge-levels", h.requireAPI("system.write", true, h.saveRechargeLevels))
 	mux.HandleFunc("GET /admin/api/profile-badges", h.requireAPI("users.read", false, h.listProfileBadges))
 	mux.HandleFunc("POST /admin/api/profile-badges/{slot}", h.requireAPI("system.write", true, h.saveProfileBadge))
 	mux.HandleFunc("GET /admin/api/users", h.requireAPI("users.read", false, h.listUsers))

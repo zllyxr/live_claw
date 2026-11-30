@@ -498,14 +498,14 @@ func (s *Server) compatUserProfile(ctx context.Context, userID int64, token stri
 	err := s.db.QueryRowContext(ctx, `
 		SELECT app_user.id,COALESCE(NULLIF(app_user.nickname,''),app_user.username),app_user.gender,app_user.signature,
 		       COALESCE(asset.object_key,''),COALESCE(background.object_key,''),
-		       app_user.vip_level,app_user.official_verified,COALESCE(vip.object_key,''),COALESCE(official.object_key,''),
+		       GREATEST(app_user.vip_level,app_user.recharge_vip_level),app_user.official_verified,COALESCE(vip.object_key,''),COALESCE(official.object_key,''),
 		       COALESCE(wallet.available,0),
 		       (SELECT COUNT(*) FROM user_follows WHERE target_user_id=app_user.id),
 		       (SELECT COUNT(*) FROM user_follows WHERE user_id=app_user.id)
 		FROM users app_user
 		LEFT JOIN media_assets asset ON asset.id=app_user.avatar_asset_id AND asset.status=1
 		LEFT JOIN media_assets background ON background.id=app_user.background_asset_id AND background.status=1
-		LEFT JOIN profile_badge_icons vip ON vip.slot=app_user.vip_level
+		LEFT JOIN profile_badge_icons vip ON vip.slot=GREATEST(app_user.vip_level,app_user.recharge_vip_level)
 		LEFT JOIN profile_badge_icons official ON official.slot=19 AND app_user.official_verified=1
 		LEFT JOIN wallet_accounts wallet ON wallet.user_id=app_user.id AND wallet.currency='COIN'
 		WHERE app_user.id=?`,

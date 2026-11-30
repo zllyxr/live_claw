@@ -18,6 +18,8 @@ import (
 )
 
 type adminUserListItem struct {
+	ManualVIPLevel   int    `json:"manual_vip_level"`
+	RechargeVIPLevel int    `json:"recharge_vip_level"`
 	VIPLevel         int    `json:"vip_level"`
 	OfficialVerified bool   `json:"official_verified"`
 	AvatarID         string `json:"avatar_asset_id"`
@@ -71,7 +73,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(wallet.available,0),COALESCE(wallet.frozen,0),
 		       app_user.last_login_at,app_user.created_at,
 		       app_user.avatar_asset_id,app_user.background_asset_id,
-		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.vip_level,app_user.official_verified
+		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.recharge_vip_level,app_user.vip_level,app_user.official_verified
 		FROM users app_user
 		LEFT JOIN teams team ON team.id=app_user.team_id
 		LEFT JOIN wallet_accounts wallet ON wallet.user_id=app_user.id AND wallet.currency='COIN'
@@ -98,7 +100,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		var avatarKey, backgroundKey string
 		var id, available, frozen int64
 		var username, countryCode, mobile, email, nickname, teamCode, teamName string
-		var vipLevel int
+		var earnedVIP, manualVIP int
 		var official bool
 		var userStatus, virtual int
 		var lastLogin sql.NullTime
@@ -106,13 +108,13 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		if err = rows.Scan(
 			&id, &username, &countryCode, &mobile, &email, &nickname, &userStatus, &virtual,
 			&teamCode, &teamName, &available, &frozen, &lastLogin, &createdAt,
-			&avatarID, &backgroundID, &avatarKey, &backgroundKey, &vipLevel, &official,
+			&avatarID, &backgroundID, &avatarKey, &backgroundKey, &earnedVIP, &manualVIP, &official,
 		); err != nil {
 			httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取用户失败")
 			return
 		}
 		items = append(items, adminUserListItem{
-			VIPLevel: vipLevel, OfficialVerified: official,
+			RechargeVIPLevel: earnedVIP, ManualVIPLevel: manualVIP, VIPLevel: max(earnedVIP, manualVIP), OfficialVerified: official,
 			AvatarID: apiDecimalID(avatarID), BackgroundID: apiDecimalID(backgroundID),
 			AvatarURL: h.mediaAssetURL(storage.PublicBucket, avatarKey), BackgroundURL: h.mediaAssetURL(storage.PublicBucket, backgroundKey),
 			ID: apiDecimalID(id), Username: username, CountryCode: countryCode, Mobile: mobile,
