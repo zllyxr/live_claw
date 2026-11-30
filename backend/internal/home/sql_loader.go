@@ -60,7 +60,7 @@ func (l *SQLLoader) LiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 		LEFT JOIN media_assets cover ON cover.id=room.cover_asset_id AND cover.status=1
 		LEFT JOIN media_assets avatar ON avatar.id=u.avatar_asset_id AND avatar.status=1
-		WHERE room.status=1 AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1
+		WHERE room.status=1 AND room.provider IN ('douyin','xvlive','stripchat') AND profile.verify_status=1
 		ORDER BY room.sort_order DESC,room.last_seen_at DESC,room.id DESC
 		LIMIT 6`)
 	if err != nil {

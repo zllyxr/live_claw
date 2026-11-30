@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/zllyxr/live_claw/backend/internal/adminauth"
+	"github.com/zllyxr/live_claw/backend/internal/live"
 )
 
 func TestNormalizeDouyinPage(t *testing.T) {
@@ -80,6 +81,18 @@ func TestLiveRoomPermissions(t *testing.T) {
 		admin := adminauth.Admin{Permissions: []string{tc.grant}}
 		if got := hasPermission(admin, tc.requested); got != tc.want {
 			t.Errorf("grant %q checking %q = %v, want %v", tc.grant, tc.requested, got, tc.want)
+		}
+	}
+}
+
+func TestStripchatRoomKeepsDisplayCaseAndDeduplicatesUsernames(t *testing.T) {
+	page, key, err := normalizeProviderRoom(live.Stripchat, " Test_Room-10 ")
+	if err != nil || page != "https://zh.stripchat.com/Test_Room-10" || key != "test_room-10" {
+		t.Fatalf("unexpected source %q %q %v", page, key, err)
+	}
+	for _, input := range []string{"", "../room", "https://other.test/room", "room?test", "room/name"} {
+		if _, _, err := normalizeProviderRoom(live.Stripchat, input); err == nil {
+			t.Errorf("accepted invalid Stripchat username %q", input)
 		}
 	}
 }

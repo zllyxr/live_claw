@@ -102,7 +102,7 @@ func (s *Service) checkDueRooms(ctx context.Context, logger *slog.Logger) error 
 		SELECT r.host_user_id,r.room_no FROM live_rooms r
 		JOIN douyin_room_profiles p ON p.live_room_id=r.id AND p.verify_status=1
 		JOIN users u ON u.id=r.host_user_id AND u.status=1
-		WHERE r.provider IN ('douyin','xvlive') AND r.status=1 AND (p.last_resolved_at IS NULL
+		WHERE r.provider IN ('douyin','xvlive','stripchat') AND r.status=1 AND (p.last_resolved_at IS NULL
 		  OR p.last_resolved_at<=CURRENT_TIMESTAMP(3) - INTERVAL 60 SECOND
 		  OR (p.last_resolve_status=2 AND p.last_resolved_at<=TIMESTAMPADD(MICROSECOND,-?,CURRENT_TIMESTAMP(3))))
 		ORDER BY p.last_resolved_at,r.id LIMIT 12`, confirmationDelay.Microseconds())

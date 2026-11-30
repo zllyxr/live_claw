@@ -146,7 +146,7 @@ func (s *Server) compat(w http.ResponseWriter, r *http.Request) {
 	switch service {
 	case "Home.getConfig":
 		writeCompat(w, 0, "", map[string]any{
-			"site_name": "星域", "currency_name": "星币", "live_provider": "douyin", "live_providers": []string{"douyin", "xvlive"},
+			"site_name": "星域", "currency_name": "星币", "live_provider": "douyin", "live_providers": []string{"douyin", "xvlive", "stripchat"},
 			"invite_code_format": "xxx-xxxx", "backend_version": "v2",
 		})
 	case "Home.getLogin":

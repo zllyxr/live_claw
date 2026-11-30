@@ -60,6 +60,7 @@ type Handler struct {
 
 type liveSourceProber interface {
 	Probe(context.Context, string, string) (live.Source, error)
+	ProbeStripchat(context.Context, string, string) (live.Source, error)
 }
 
 func noStoreAdminStatic(next http.Handler) http.Handler {

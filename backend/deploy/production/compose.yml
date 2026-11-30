@@ -12,6 +12,7 @@ x-service-environment: &service-environment
   V2_LISTEN_ADDR: :8080
   V2_PUBLIC_URL: ${V2_PUBLIC_URL:?set V2_PUBLIC_URL}
   V2_MEDIA_BASE_URL: /claw-public
+  V2_STRIPCHAT_HLS_HOSTS: ${V2_STRIPCHAT_HLS_HOSTS:-}
   V2_SHUTDOWN_GRACE_SECONDS: "30"
 
 x-app-service: &app-service

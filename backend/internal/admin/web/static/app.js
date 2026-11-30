@@ -637,7 +637,7 @@
     ).join("") + "</section>";
     const architecture = panel("v2 本地架构状态", "前端与后台均读取 claw_v2，旧业务接口不再参与运行", [
       ["聚合首页 API", "已接入"], ["不可变资金账本", "已接入"],
-      ["抖音 / XV Live", "已接入"], ["原生 Go IM", "已接入"],
+      ["抖音 / XV Live / Stripchat", "已接入"], ["原生 Go IM", "已接入"],
       ["彩票/体育账本", "已接入"], ["后台 RBAC 与审计", "已接入"]
     ].map((item) => '<div><span>' + item[0] + "</span><strong>" + item[1] + "</strong></div>")
       .join("").replace(/^/, '<div class="migration-list">').concat("</div>"));
@@ -1284,14 +1284,14 @@
     const roomTable = table([
       { label: "直播间", render: (row) => "<strong>" + esc(row.title) + "</strong><br><small>" + esc(row.room_no) + "</small>", className: "wrap" },
       { label: "主播", render: (row) => esc(row.nickname || row.host_name) + "<br><small>ID " + esc(row.host_user_id) + "</small>" },
-      { label: "直播来源", render: (row) => row.provider === "xvlive" ? "XV Live" : "抖音" },
+      { label: "直播来源", render: (row) => ({ douyin: "抖音", xvlive: "XV Live", stripchat: "Stripchat" })[row.provider] || "未知" },
       { label: "来源房间", render: (row) => {
         const providerPage = safeHTTPURL(row.provider_page);
-        const label = row.provider_room_id || row.provider_page || "—";
+        const label = row.provider === "stripchat" && providerPage ? new URL(providerPage).pathname.slice(1) : row.provider_room_id || row.provider_page || "—";
         return providerPage ? '<a href="' + esc(providerPage) +
           '" target="_blank" rel="noopener noreferrer">' + esc(label) + "</a>" : esc(label);
       } },
-      { label: "解析", render: (row) => statusTag(row.last_resolve_status, {
+      { label: "解析", render: (row) => row.provider === "stripchat" && !row.verify_status ? "待提供直拉地址" : statusTag(row.last_resolve_status, {
         0: ["未解析", ""], 1: ["正常", "ok"], 2: ["失败", "bad"]
       }) },
       { label: "状态", render: (row) => statusTag(row.status, {
@@ -1733,7 +1733,7 @@
       group: "业务功能",
       description: "设置允许接入的直播来源和解析结果缓存时间。",
       fields: [
-        { path: "allowed", label: "允许的直播来源", type: "list", required: true, placeholder: "douyin, xvlive", help: "多个来源用逗号或换行分隔。" },
+        { path: "allowed", label: "允许的直播来源", type: "list", required: true, placeholder: "douyin, xvlive, stripchat", help: "多个来源用逗号或换行分隔。" },
         { path: "resolve_cache_seconds", label: "解析缓存时间", type: "number", unit: "秒", min: 0, max: 3600, step: 1, integer: true, required: true }
       ]
     },
@@ -2355,6 +2355,7 @@
     const roomInputID = "live-provider-room-" + suffix;
     const statusInputID = "live-room-status-" + suffix;
     const sortInputID = "live-room-sort-" + suffix;
+    const hlsInputID = "live-direct-hls-" + suffix;
     let hosts = [];
     let selectedHost = editing ? {
       id: String(room.host_user_id || ""),
@@ -2382,7 +2383,8 @@
     const providerField = has("live.write") ?
       '<label class="live-room-field" for="' + providerInputID + '"><span>直播来源</span><select id="' + providerInputID + '"' +
       (editing ? " disabled" : "") + '><option value="douyin">抖音</option><option value="xvlive"' +
-      (provider === "xvlive" ? " selected" : "") + '>XV Live</option></select></label>' : "";
+      (provider === "xvlive" ? " selected" : "") + '>XV Live</option><option value="stripchat"' +
+      (provider === "stripchat" ? " selected" : "") + '>Stripchat</option></select></label>' : "";
     const html = '<div id="' + modalID + '" class="live-create-modal">' +
       '<form id="' + searchFormID + '" class="live-host-search">' +
       '<label for="' + searchInputID + '"><span>选择现有主播</span>' +
@@ -2394,11 +2396,14 @@
       '<div id="' + selectedID + '" class="live-host-selected"><span>尚未选择主播</span></div>' +
       providerField + '<label class="live-room-field" for="' + roomInputID + '"><span>来源房间号或用户名</span>' +
       '<input id="' + roomInputID + '" type="text" maxlength="128" ' +
-      'autocomplete="off" value="' + esc(editing ? room.provider_room_id : "") +
-      '" placeholder="填写房间标识"></label>' + editFields +
+      'autocomplete="off" value="' + esc(editing ? (provider === "stripchat" ? room.provider_page.split("/").pop() : room.provider_room_id) : "") +
+      '" placeholder="填写房间标识"></label>' +
+      '<label class="live-room-field" ' + (provider === "stripchat" ? "" : 'style="display:none"') +
+      '><span>HLS 直拉地址</span><input id="' + hlsInputID +
+      '" type="url" autocomplete="off" placeholder="https://…/master.m3u8"></label>' + editFields +
       '<span class="inline-note live-create-note">' + (editing ?
-        "更换主播、房间 ID 或设为在线时会先探测直播流，再保存资料。" :
-        "抖音填写房间号，XV Live 填写主播用户名。探测成功后上线。") + "</span>" +
+        (provider === "stripchat" ? "填写 HLS 直拉地址后可设为在线，留空保留已保存的地址。" : "更换主播、房间 ID 或设为在线时会先探测直播流，再保存资料。") :
+        "抖音填写房间号，其他来源填写主播用户名。Stripchat 可先保存测试房间，填写直拉地址后会探测上线。") + "</span>" +
       "</div>";
 
     function hostAvatar(host) {
@@ -2474,12 +2479,16 @@
       skin: "live-create-layer",
       area: ["760px", "min(780px, calc(100vh - 60px))"],
       content: html,
-      btn: [editing ? "校验并保存" : "探测并上线", "取消"],
+      btn: ["保存", "取消"],
       success: function () {
         const root = document.getElementById(modalID);
         const searchForm = document.getElementById(searchFormID);
         const searchInput = document.getElementById(searchInputID);
         if (!root || !searchForm || !searchInput) return;
+        const hlsInput = document.getElementById(hlsInputID);
+        document.getElementById(providerInputID)?.addEventListener("change", function () {
+          hlsInput.parentElement.style.display = this.value === "stripchat" ? "" : "none";
+        });
         searchForm.addEventListener("submit", function (event) {
           event.preventDefault();
           clearTimeout(searchTimer);
@@ -2514,7 +2523,7 @@
         const selectedProvider = document.getElementById(providerInputID)?.value || provider;
         const validID = selectedProvider === "xvlive" ? /^[a-z0-9_]{3,64}$/i : /^[0-9A-Za-z_-]{3,128}$/;
         if (!validID.test(providerRoomID)) {
-          notify(selectedProvider === "xvlive" ? "请输入 XV Live 主播用户名" : "请输入抖音房间 ID", true);
+          notify(selectedProvider === "douyin" ? "请输入抖音房间 ID" : "请输入有效的主播用户名", true);
           roomInput?.focus();
           return;
         }
@@ -2535,17 +2544,20 @@
             host_user_id: String(selectedHost.id),
             provider: selectedProvider, provider_room_id: providerRoomID
           };
+          if (selectedProvider === "stripchat") {
+            body.direct_hls_url = document.getElementById(hlsInputID).value.trim();
+          }
           if (editing) {
             body.status = status;
             body.sort_order = sortOrder;
           }
-          await api(editing ? "/admin/api/live/rooms/" + encodeURIComponent(room.id) :
+          const saved = await api(editing ? "/admin/api/live/rooms/" + encodeURIComponent(room.id) :
             "/admin/api/live/rooms", {
             method: "POST",
             body
           });
           layer.close(index);
-          notify(editing ? "直播间已更新" : "直播间已通过流探测并上线");
+          notify(editing ? "直播间已更新" : saved.status === 0 ? "测试房间已保存，可点击来源房间核对" : "直播间已通过流探测并上线");
           const refreshed = await loadRoute();
           if (!refreshed) {
             notify("操作已成功，但列表刷新失败，请点击“刷新数据”重试", true);

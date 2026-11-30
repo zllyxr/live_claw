@@ -40,7 +40,8 @@ func permittedRedirect(req *http.Request, via []*http.Request) error {
 	from, to := via[0].URL.Hostname(), req.URL.Hostname()
 	switch {
 	case isDouyinHost(from) && isDouyinHost(to), isDouyinMediaHost(from) && isDouyinMediaHost(to),
-		from == "www.xvlivecams.com" && to == from, xvMediaHost(from) && xvMediaHost(to):
+		from == "www.xvlivecams.com" && to == from, xvMediaHost(from) && xvMediaHost(to),
+		stripchatMediaHost(from) && stripchatMediaHost(to):
 		return nil
 	}
 	return ErrSourceUnavailable

@@ -71,7 +71,7 @@ func TestProbePlaylistChecksMediaAndAlternateVariants(t *testing.T) {
 }
 
 func TestMonitorOfflineLifecycleIntegration(t *testing.T) {
-	for _, provider := range []string{Douyin, XVLive} {
+	for _, provider := range []string{Douyin, XVLive, Stripchat} {
 		t.Run(provider, func(t *testing.T) { checkMonitorLifecycle(t, provider) })
 	}
 }
@@ -115,6 +115,10 @@ func checkMonitorLifecycle(t *testing.T, provider string) {
 	id, _ := exec(`INSERT INTO live_rooms(room_no,host_user_id,provider,provider_room_id,provider_page,status)
        VALUES(?,?,?,?,?,1)`, no, user, provider, name, page).LastInsertId()
 	defer db.Exec("DELETE FROM live_rooms WHERE id=?", id)
+	if provider == Stripchat {
+		page = "https://zh.stripchat.com/" + name
+		exec("UPDATE live_rooms SET provider_page=?,direct_hls_url=? WHERE id=?", page, "https://edge.doppiocdn.com/room_720p.m3u8", id)
+	}
 	exec("INSERT INTO douyin_room_profiles(live_room_id,verify_status,verified_at) VALUES(?,1,NOW(3) - INTERVAL 1 DAY)", id)
 	defer db.Exec("DELETE FROM douyin_room_profiles WHERE live_room_id=?", id)
 	exec("INSERT INTO im_conversations(id,conversation_type,status) VALUES(?,3,1)", no)
@@ -137,7 +141,7 @@ func checkMonitorLifecycle(t *testing.T, provider string) {
 			data, _ := json.Marshal(map[string]string{"room_status": "public", "broadcaster_username": name, "hls_source": "https://edge.live.mmcdn.com/room_720p.m3u8"})
 			wrapped, _ := json.Marshal(string(data))
 			return mediaReply(req, 200, "window.initialRoomDossier = "+string(wrapped)+";"), nil
-		case "pull.douyincdn.com", "edge.live.mmcdn.com":
+		case "pull.douyincdn.com", "edge.live.mmcdn.com", "edge.doppiocdn.com":
 			var resp *http.Response
 			if req.URL.Path == "/room_720p.m3u8" {
 				resp = mediaReply(req, 200, "#EXTM3U\n#EXTINF:2,\nlatest.ts")

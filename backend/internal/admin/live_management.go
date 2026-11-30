@@ -16,7 +16,7 @@ import (
 	"github.com/zllyxr/live_claw/backend/internal/live"
 )
 
-var douyinRoomIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{3,128}$`)
+var providerRoomIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{3,128}$`)
 
 const defaultLiveCategory = "聊天"
 
@@ -45,7 +45,7 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 	allProviders := hasPermission(admin, "live.read")
 	filterArguments := []any{
 		allProviders, status, status, keyword,
-		like, like, like, like, like, like, like, like,
+		like, like, like, like, like, like, like, like, like,
 	}
 	var total int64
 	if err := h.db.QueryRowContext(r.Context(), `
@@ -55,7 +55,7 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 		WHERE (? OR room.provider='douyin') AND (? < 0 OR room.status=?)
 		  AND (?='' OR room.room_no LIKE ? OR room.title LIKE ?
-		       OR room.provider_room_id LIKE ? OR profile.nickname LIKE ?
+		       OR room.provider LIKE ? OR room.provider_room_id LIKE ? OR profile.nickname LIKE ?
 		       OR CAST(room.host_user_id AS CHAR) LIKE ? OR user.username LIKE ?
 		       OR user.nickname LIKE ? OR profile.unique_id LIKE ?)`,
 		filterArguments...,
@@ -80,7 +80,7 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 		WHERE (? OR room.provider='douyin') AND (? < 0 OR room.status=?)
 		  AND (?='' OR room.room_no LIKE ? OR room.title LIKE ?
-		       OR room.provider_room_id LIKE ? OR profile.nickname LIKE ?
+		       OR room.provider LIKE ? OR room.provider_room_id LIKE ? OR profile.nickname LIKE ?
 		       OR CAST(room.host_user_id AS CHAR) LIKE ? OR user.username LIKE ?
 		       OR user.nickname LIKE ? OR profile.unique_id LIKE ?)
 		ORDER BY room.sort_order DESC,room.id DESC
@@ -213,6 +213,7 @@ func (h *Handler) listLiveHosts(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 	var request struct {
+		DirectHLS      string `json:"direct_hls_url"`
 		Provider       string `json:"provider"`
 		HostUserID     string `json:"host_user_id"`
 		ProviderRoomID string `json:"provider_room_id"`
@@ -247,10 +248,25 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取主播失败")
 		return
 	}
-	source, err := h.probeRoom(r.Context(), provider, providerRoomID)
-	if err != nil {
-		h.writeLiveProbeError(w, r, err)
+	directHLS := strings.TrimSpace(request.DirectHLS)
+	if provider != live.Stripchat && directHLS != "" {
+		httpx.Error(w, httpx.RequestID(r.Context()), 400, 400, "该来源不接受直拉地址")
 		return
+	}
+	// A source listing can be saved before its direct stream is supplied.
+	status, probe := 0, "pending"
+	var verifiedAt *time.Time
+	var verifierID int64
+	var source live.Source
+	if provider != live.Stripchat || directHLS != "" {
+		source, err = h.probeRoom(r.Context(), provider, providerRoomID, directHLS)
+		if err != nil {
+			h.writeLiveProbeError(w, r, err)
+			return
+		}
+		now := time.Now().UTC()
+		verifiedAt, verifierID = &now, adminID(r)
+		status, probe = 1, "passed"
 	}
 	roomNo, err := idgen.New()
 	if err != nil {
@@ -272,22 +288,24 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取主播失败")
 		return
 	}
-	hasOnlineRoom, err := liveHostHasOnlineRoom(r.Context(), tx, host.ID, 0)
-	if err != nil {
-		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "检查主播直播状态失败")
-		return
-	}
-	if hasOnlineRoom {
-		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "该主播已有在线直播间")
-		return
+	if status == 1 {
+		hasOnlineRoom, err := liveHostHasOnlineRoom(r.Context(), tx, host.ID, 0)
+		if err != nil {
+			httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "检查主播直播状态失败")
+			return
+		}
+		if hasOnlineRoom {
+			httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "该主播已有在线直播间")
+			return
+		}
 	}
 	result, err := tx.ExecContext(r.Context(), `
 		INSERT INTO live_rooms
 			(room_no,host_user_id,title,category,provider,provider_room_id,provider_page,
-			 status,sort_order,last_seen_at)
-		VALUES(?,?,?,?,?,?,?,1,?,CURRENT_TIMESTAMP(3))`,
+			 status,sort_order,last_seen_at,direct_hls_url)
+		VALUES(?,?,?,?,?,?,?,?,0,?,NULLIF(?,''))`,
 		roomNo, host.ID, host.title(), defaultLiveCategory, provider,
-		providerRoomID, canonicalPage, 0,
+		providerRoomID, canonicalPage, status, verifiedAt, directHLS,
 	)
 	if err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "直播间已存在或参数冲突")
@@ -298,9 +316,9 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO douyin_room_profiles
 			(live_room_id,nickname,unique_id,avatar_url,cover_url,resolution,stream_format,
 			 verify_status,verified_by,verified_at,last_resolve_status,last_resolve_error,last_resolved_at)
-		VALUES(?,?,?,?,?,?,?,1,?,CURRENT_TIMESTAMP(3),1,'',CURRENT_TIMESTAMP(3))`,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,'',?)`,
 		liveRoomID, host.Nickname, host.Username, host.AvatarURL, host.CoverURL,
-		source.Resolution, source.Format, adminID(r),
+		source.Resolution, source.Format, status, verifierID, verifiedAt, status, verifiedAt,
 	); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "创建直播间失败")
 		return
@@ -309,7 +327,7 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		r.Context(), tx, r, "live.room.create", "live_room", liveRoomID,
 		nil, map[string]any{
 			"provider": provider, "provider_room_id": providerRoomID,
-			"host_user_id": host.ID, "title": host.title(), "probe": "passed",
+			"host_user_id": host.ID, "title": host.title(), "probe": probe,
 		},
 	); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "记录直播审计失败")
@@ -326,7 +344,7 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		"title": host.title(), "nickname": host.Nickname,
 		"avatar_url": host.AvatarURL, "cover_url": host.CoverURL,
 		"resolution": source.Resolution, "stream_format": source.Format,
-		"verify_status": 1, "status": 1,
+		"verify_status": status, "status": status,
 	})
 }
 
@@ -337,6 +355,7 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
+		DirectHLS      string `json:"direct_hls_url"`
 		Provider       string `json:"provider"`
 		HostUserID     string `json:"host_user_id"`
 		ProviderRoomID string `json:"provider_room_id"`
@@ -356,17 +375,17 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hostUserID int64
-	var roomNo, provider, beforeProviderRoomID string
+	var roomNo, provider, beforeProviderRoomID, beforeDirectHLS string
 	var beforeStatus, beforeVerifyStatus int
 	if err = h.db.QueryRowContext(r.Context(), `
 		SELECT room.room_no,room.host_user_id,room.provider,room.provider_room_id,room.status,
-		       COALESCE(profile.verify_status,0)
+		       COALESCE(profile.verify_status,0),COALESCE(room.direct_hls_url,'')
 		FROM live_rooms room
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 		WHERE room.id=?`,
 		roomID,
 	).Scan(
-		&roomNo, &hostUserID, &provider, &beforeProviderRoomID, &beforeStatus, &beforeVerifyStatus,
+		&roomNo, &hostUserID, &provider, &beforeProviderRoomID, &beforeStatus, &beforeVerifyStatus, &beforeDirectHLS,
 	); errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusNotFound, 404, "直播间不存在")
 		return
@@ -398,9 +417,23 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	needsProbe := requestedHostUserID != hostUserID || providerRoomID != beforeProviderRoomID ||
 		request.Status == 1 || beforeVerifyStatus != 1
+	directHLS := strings.TrimSpace(request.DirectHLS)
+	if provider == live.Stripchat {
+		if directHLS == "" && providerRoomID == beforeProviderRoomID {
+			directHLS = beforeDirectHLS
+		}
+		if directHLS == "" && (request.Status == 1 || beforeVerifyStatus == 1) {
+			httpx.Error(w, httpx.RequestID(r.Context()), 422, 422, "请填写该房间的 HLS 直拉地址")
+			return
+		}
+		needsProbe = directHLS != "" && (needsProbe || directHLS != beforeDirectHLS)
+	} else if directHLS != "" {
+		httpx.Error(w, httpx.RequestID(r.Context()), 400, 400, "该来源不接受直拉地址")
+		return
+	}
 	var source live.Source
 	if needsProbe {
-		source, err = h.probeRoom(r.Context(), provider, providerRoomID)
+		source, err = h.probeRoom(r.Context(), provider, providerRoomID, directHLS)
 		if err != nil {
 			h.writeLiveProbeError(w, r, err)
 			return
@@ -423,20 +456,20 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var lockedHostUserID int64
-	var lockedRoomNo, lockedProvider, lockedProviderRoomID string
+	var lockedRoomNo, lockedProvider, lockedProviderRoomID, lockedHLS string
 	var lockedStatus int
 	if err = tx.QueryRowContext(r.Context(), `
-		SELECT room_no,host_user_id,provider,provider_room_id,status
+		SELECT room_no,host_user_id,provider,provider_room_id,status,COALESCE(direct_hls_url,'')
 		FROM live_rooms WHERE id=? FOR UPDATE`,
 		roomID,
 	).Scan(
-		&lockedRoomNo, &lockedHostUserID, &lockedProvider, &lockedProviderRoomID, &lockedStatus,
+		&lockedRoomNo, &lockedHostUserID, &lockedProvider, &lockedProviderRoomID, &lockedStatus, &lockedHLS,
 	); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "直播间已被其他管理员修改，请刷新后重试")
 		return
 	}
 	if lockedRoomNo != roomNo || lockedHostUserID != hostUserID || lockedProvider != provider ||
-		lockedProviderRoomID != beforeProviderRoomID || lockedStatus != beforeStatus {
+		lockedProviderRoomID != beforeProviderRoomID || lockedStatus != beforeStatus || lockedHLS != beforeDirectHLS {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "直播间已被其他管理员修改，请刷新后重试")
 		return
 	}
@@ -454,10 +487,10 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 	if _, err = tx.ExecContext(r.Context(), `
 		UPDATE live_rooms
 		SET host_user_id=?,title=?,category=?,provider_room_id=?,provider_page=?,status=?,sort_order=?,
-		    last_seen_at=IF(?=1,CURRENT_TIMESTAMP(3),last_seen_at)
+		    direct_hls_url=NULLIF(?,''),last_seen_at=IF(?=1,CURRENT_TIMESTAMP(3),last_seen_at)
 		WHERE id=?`,
 		host.ID, host.title(), defaultLiveCategory, providerRoomID, canonicalPage,
-		request.Status, request.SortOrder, request.Status, roomID,
+		request.Status, request.SortOrder, directHLS, request.Status, roomID,
 	); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "直播间已存在或参数冲突")
 		return
@@ -662,7 +695,7 @@ func (h *Handler) mediaAssetURL(bucket, objectKey string) string {
 
 func canManageLiveProvider(r *http.Request, provider string) bool {
 	admin, _ := adminFromRequest(r)
-	return provider == live.Douyin || (provider == live.XVLive && hasPermission(admin, "live.write"))
+	return provider == live.Douyin || ((provider == live.XVLive || provider == live.Stripchat) && hasPermission(admin, "live.write"))
 }
 
 func normalizeProviderRoom(provider, raw string) (string, string, error) {
@@ -671,14 +704,23 @@ func normalizeProviderRoom(provider, raw string) (string, string, error) {
 		return normalizeDouyinRoomID(raw)
 	case live.XVLive:
 		return live.XVRoom(raw)
+	case live.Stripchat:
+		name := strings.TrimSpace(raw)
+		if !providerRoomIDPattern.MatchString(name) {
+			return "", "", errors.New("invalid Stripchat username")
+		}
+		return "https://zh.stripchat.com/" + name, strings.ToLower(name), nil
 	default:
 		return "", "", errors.New("unknown live provider")
 	}
 }
 
-func (h *Handler) probeRoom(ctx context.Context, provider, providerRoomID string) (live.Source, error) {
+func (h *Handler) probeRoom(ctx context.Context, provider, providerRoomID, directHLS string) (live.Source, error) {
 	if h.liveProbe == nil {
 		return live.Source{}, errors.New("live probe is not configured")
+	}
+	if provider == live.Stripchat {
+		return h.liveProbe.ProbeStripchat(ctx, providerRoomID, directHLS)
 	}
 	return h.liveProbe.Probe(ctx, provider, providerRoomID)
 }
@@ -705,7 +747,7 @@ func positiveDecimalID(raw string) (int64, error) {
 
 func normalizeDouyinRoomID(raw string) (string, string, error) {
 	roomID := strings.TrimSpace(raw)
-	if !douyinRoomIDPattern.MatchString(roomID) {
+	if !providerRoomIDPattern.MatchString(roomID) {
 		return "", "", errors.New("invalid douyin room id")
 	}
 	return "https://live.douyin.com/" + url.PathEscape(roomID), roomID, nil
@@ -725,7 +767,7 @@ func normalizeDouyinPage(raw string) (string, string, error) {
 	roomID := ""
 	for index := len(segments) - 1; index >= 0; index-- {
 		candidate, unescapeErr := url.PathUnescape(segments[index])
-		if unescapeErr == nil && douyinRoomIDPattern.MatchString(candidate) && candidate != "live" {
+		if unescapeErr == nil && providerRoomIDPattern.MatchString(candidate) && candidate != "live" {
 			roomID = candidate
 			break
 		}

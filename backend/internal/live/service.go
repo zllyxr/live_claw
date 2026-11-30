@@ -36,6 +36,7 @@ type Service struct {
 }
 
 type Room struct {
+	directHLS        string
 	ID               int64
 	RoomNo           string
 	HostUserID       int64
@@ -95,14 +96,14 @@ func (s *Service) Hot(ctx context.Context, page int, pageSize int) ([]map[string
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT room.id,room.room_no,room.host_user_id,room.title,
-		       room.provider,room.provider_room_id,room.provider_page,room.status,
+		       room.provider,room.provider_room_id,room.provider_page,COALESCE(room.direct_hls_url,''),room.status,
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 		       COALESCE(NULLIF(profile.avatar_url,''),''),
 		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
 		FROM live_rooms room
 		JOIN users user ON user.id=room.host_user_id AND user.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
-		WHERE room.status=1 AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1
+		WHERE room.status=1 AND room.provider IN ('douyin','xvlive','stripchat') AND profile.verify_status=1
 		ORDER BY room.sort_order DESC,room.last_seen_at DESC,room.id DESC
 		LIMIT ? OFFSET ?`,
 		pageSize, (page-1)*pageSize,
@@ -128,7 +129,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 	if stream != "" {
 		row = s.db.QueryRowContext(ctx, `
 			SELECT room.id,room.room_no,room.host_user_id,room.title,
-			       room.provider,room.provider_room_id,room.provider_page,room.status,
+			       room.provider,room.provider_room_id,room.provider_page,COALESCE(room.direct_hls_url,''),room.status,
 			       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 			       COALESCE(NULLIF(profile.avatar_url,''),''),
 			       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
@@ -136,13 +137,13 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			JOIN users user ON user.id=room.host_user_id AND user.status=1
 			LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 			WHERE room.room_no=? AND room.host_user_id=? AND room.status=1
-			  AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1`,
+			  AND room.provider IN ('douyin','xvlive','stripchat') AND profile.verify_status=1`,
 			stream, liveUserID,
 		)
 	} else {
 		row = s.db.QueryRowContext(ctx, `
 			SELECT room.id,room.room_no,room.host_user_id,room.title,
-			       room.provider,room.provider_room_id,room.provider_page,room.status,
+			       room.provider,room.provider_room_id,room.provider_page,COALESCE(room.direct_hls_url,''),room.status,
 			       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 			       COALESCE(NULLIF(profile.avatar_url,''),''),
 			       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
@@ -150,7 +151,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			JOIN users user ON user.id=room.host_user_id AND user.status=1
 			LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 			WHERE room.host_user_id=? AND room.status=1
-			  AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1
+			  AND room.provider IN ('douyin','xvlive','stripchat') AND profile.verify_status=1
 			ORDER BY room.sort_order DESC,room.id DESC LIMIT 1`,
 			liveUserID,
 		)
@@ -371,6 +372,9 @@ func (s *Service) Resolve(
 	var probeErr error
 	if room.Provider == Douyin {
 		source, probeErr = s.resolveDouyin(ctx, room)
+	} else if room.Provider == Stripchat {
+		source, probeErr = s.ProbeStripchat(ctx, room.ProviderRoomID, room.directHLS)
+		source.RoomPage = room.ProviderPage
 	} else {
 		source, probeErr = s.Probe(ctx, room.Provider, room.ProviderRoomID)
 	}
@@ -645,7 +649,7 @@ func scanRoom(row interface{ Scan(...any) error }) (Room, error) {
 	var room Room
 	err := row.Scan(
 		&room.ID, &room.RoomNo, &room.HostUserID, &room.Title,
-		&room.Provider, &room.ProviderRoomID, &room.ProviderPage, &room.Status,
+		&room.Provider, &room.ProviderRoomID, &room.ProviderPage, &room.directHLS, &room.Status,
 		&room.Nickname, &room.AvatarURL, &room.CoverURL, &room.updatedAt, &room.profileUpdatedAt, &room.verifiedAt, &room.resolveStatus,
 	)
 	return room, err

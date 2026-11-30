@@ -15,7 +15,7 @@ func secureStreamURL(u *url.URL) bool {
 
 // Only follow playlist references under the same CDN trust policy as the root.
 func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool, provider string) (*http.Response, error) {
-	if !secureStreamURL(u) || !(provider == Douyin && isDouyinMediaHost(u.Hostname()) || provider == XVLive && xvMediaHost(u.Hostname())) {
+	if !secureStreamURL(u) || !(provider == Douyin && isDouyinMediaHost(u.Hostname()) || provider == XVLive && xvMediaHost(u.Hostname()) || provider == Stripchat && stripchatMediaHost(u.Hostname())) {
 		return nil, ErrSourceUnavailable
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -23,7 +23,7 @@ func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool, provid
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
-	if provider == XVLive {
+	if provider != Douyin {
 		req.Header.Set("Origin", s.origin)
 		req.Header.Set("Referer", s.origin+"/")
 	} else {
@@ -37,7 +37,7 @@ func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool, provid
 		return nil, err
 	}
 	cors := res.Header.Get("Access-Control-Allow-Origin")
-	if res.StatusCode < 200 || res.StatusCode >= 300 || (provider == XVLive && cors != "*" && (s.origin == "" || cors != s.origin)) {
+	if res.StatusCode < 200 || res.StatusCode >= 300 || (provider != Douyin && cors != "*" && (s.origin == "" || cors != s.origin)) {
 		res.Body.Close()
 		return nil, ErrSourceUnavailable
 	}
@@ -63,11 +63,13 @@ func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int, prov
 	for _, raw := range strings.Split(string(body), "\n") {
 		line := strings.TrimSpace(raw)
 		switch {
+		case provider == Stripchat && (strings.HasPrefix(line, "#EXT-X-KEY:") || strings.HasPrefix(line, "#EXT-X-SESSION-KEY:")) && !strings.HasSuffix(line, ":METHOD=NONE"):
+			return ErrSourceUnavailable
 		case line == "#EXT-X-ENDLIST":
 			return ErrSourceUnavailable
-		case strings.HasPrefix(line, "#EXT-X-MAP:") && provider == XVLive:
+		case strings.HasPrefix(line, "#EXT-X-MAP:") && provider != Douyin:
 			initURI = hlsAttr(hlsURI, line)
-		case strings.HasPrefix(line, "#EXT-X-MEDIA:") && strings.Contains(line, "TYPE=AUDIO") && provider == XVLive:
+		case strings.HasPrefix(line, "#EXT-X-MEDIA:") && strings.Contains(line, "TYPE=AUDIO") && provider != Douyin:
 			if id := hlsAttr(hlsGroup, line); id != "" {
 				audioGroups[id] = hlsAttr(hlsURI, line)
 			}
@@ -90,7 +92,7 @@ func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int, prov
 				continue
 			}
 			audio, defined := audioGroups[variant.audio]
-			if provider == XVLive && variant.audio != "" && !defined {
+			if provider != Douyin && variant.audio != "" && !defined {
 				continue
 			}
 			if audio != "" {
