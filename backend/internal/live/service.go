@@ -21,7 +21,7 @@ import (
 
 var (
 	ErrRoomNotFound      = errors.New("live room not found")
-	ErrSourceUnavailable = errors.New("douyin source unavailable")
+	ErrSourceUnavailable = errors.New("live source unavailable")
 
 	douyinRoomIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{3,128}$`)
 	streamURLPattern    = regexp.MustCompile(`https?://[^"'<>\\\s]+?\.(?:m3u8|flv)(?:\?[^"'<>\\\s]*)?`)
@@ -32,6 +32,7 @@ type Service struct {
 	db     *sql.DB
 	redis  *redis.Client
 	client *http.Client
+	origin string
 }
 
 type Room struct {
@@ -39,6 +40,7 @@ type Room struct {
 	RoomNo           string
 	HostUserID       int64
 	Title            string
+	Provider         string
 	ProviderRoomID   string
 	ProviderPage     string
 	Status           int
@@ -63,26 +65,20 @@ type Source struct {
 	Delivery     string `json:"delivery"`
 }
 
-func New(db *sql.DB, redisClient *redis.Client) *Service {
+func New(db *sql.DB, redisClient *redis.Client, publicURL string) *Service {
+	origin := ""
+	if u, err := url.Parse(publicURL); err == nil && u.Host != "" {
+		origin = u.Scheme + "://" + u.Host
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 20
 	transport.MaxIdleConnsPerHost = 4
 	transport.ResponseHeaderTimeout = 12 * time.Second
 	return &Service{
-		db: db, redis: redisClient,
+		db: db, redis: redisClient, origin: origin,
 		client: &http.Client{
 			Transport: transport, Timeout: 25 * time.Second,
-			CheckRedirect: func(request *http.Request, via []*http.Request) error {
-				originIsMedia := len(via) > 0 && isDouyinMediaHost(via[0].URL.Hostname())
-				validHost := isDouyinHost(request.URL.Hostname())
-				if originIsMedia {
-					validHost = isDouyinMediaHost(request.URL.Hostname())
-				}
-				if len(via) >= 4 || !validHost || !secureStreamURL(request.URL) {
-					return errors.New("douyin redirect rejected")
-				}
-				return nil
-			},
+			CheckRedirect: permittedRedirect,
 		},
 	}
 }
@@ -99,14 +95,14 @@ func (s *Service) Hot(ctx context.Context, page int, pageSize int) ([]map[string
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT room.id,room.room_no,room.host_user_id,room.title,
-		       room.provider_room_id,room.provider_page,room.status,
+		       room.provider,room.provider_room_id,room.provider_page,room.status,
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 		       COALESCE(NULLIF(profile.avatar_url,''),''),
 		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
 		FROM live_rooms room
 		JOIN users user ON user.id=room.host_user_id AND user.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
-		WHERE room.status=1 AND room.provider='douyin' AND profile.verify_status=1
+		WHERE room.status=1 AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1
 		ORDER BY room.sort_order DESC,room.last_seen_at DESC,room.id DESC
 		LIMIT ? OFFSET ?`,
 		pageSize, (page-1)*pageSize,
@@ -132,7 +128,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 	if stream != "" {
 		row = s.db.QueryRowContext(ctx, `
 			SELECT room.id,room.room_no,room.host_user_id,room.title,
-			       room.provider_room_id,room.provider_page,room.status,
+			       room.provider,room.provider_room_id,room.provider_page,room.status,
 			       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 			       COALESCE(NULLIF(profile.avatar_url,''),''),
 			       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
@@ -140,13 +136,13 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			JOIN users user ON user.id=room.host_user_id AND user.status=1
 			LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 			WHERE room.room_no=? AND room.host_user_id=? AND room.status=1
-			  AND room.provider='douyin' AND profile.verify_status=1`,
+			  AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1`,
 			stream, liveUserID,
 		)
 	} else {
 		row = s.db.QueryRowContext(ctx, `
 			SELECT room.id,room.room_no,room.host_user_id,room.title,
-			       room.provider_room_id,room.provider_page,room.status,
+			       room.provider,room.provider_room_id,room.provider_page,room.status,
 			       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 			       COALESCE(NULLIF(profile.avatar_url,''),''),
 			       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
@@ -154,7 +150,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			JOIN users user ON user.id=room.host_user_id AND user.status=1
 			LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 			WHERE room.host_user_id=? AND room.status=1
-			  AND room.provider='douyin' AND profile.verify_status=1
+			  AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1
 			ORDER BY room.sort_order DESC,room.id DESC LIMIT 1`,
 			liveUserID,
 		)
@@ -209,7 +205,7 @@ func (s *Service) Enter(
 	}
 	return map[string]any{
 		"liveuid": strconv.FormatInt(room.HostUserID, 10), "stream": room.RoomNo,
-		"title": room.Title, "source_page": room.ProviderPage, "pull": room.ProviderPage,
+		"provider": room.Provider, "title": room.Title, "source_page": room.ProviderPage, "pull": room.ProviderPage,
 		"userlist": users, "nums": strconv.Itoa(len(users)), "votestotal": "0",
 		"live_user": host, "vip": map[string]string{"type": "1"},
 		"im": map[string]any{
@@ -267,8 +263,8 @@ func (s *Service) joinConversation(ctx context.Context, room Room, userID int64)
 	defer tx.Rollback() //nolint:errcheck
 	var activeID int64
 	err = tx.QueryRowContext(ctx, `
-        SELECT id FROM live_rooms WHERE id=? AND host_user_id=? AND provider_room_id=? AND status=1 FOR SHARE`,
-		room.ID, room.HostUserID, room.ProviderRoomID).Scan(&activeID)
+        SELECT id FROM live_rooms WHERE id=? AND host_user_id=? AND provider=? AND provider_room_id=? AND status=1 FOR SHARE`,
+		room.ID, room.HostUserID, room.Provider, room.ProviderRoomID).Scan(&activeID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrRoomNotFound
 	}
@@ -371,7 +367,13 @@ func (s *Service) Resolve(
 			}
 		}
 	}
-	source, probeErr := s.resolveDouyin(ctx, room)
+	var source Source
+	var probeErr error
+	if room.Provider == Douyin {
+		source, probeErr = s.resolveDouyin(ctx, room)
+	} else {
+		source, probeErr = s.Probe(ctx, room.Provider, room.ProviderRoomID)
+	}
 	if ctx.Err() != nil {
 		return Source{}, ctx.Err()
 	}
@@ -414,7 +416,7 @@ func (s *Service) ProbeDouyin(ctx context.Context, providerRoomID string) (Sourc
 }
 
 func sourceCacheKey(room Room) string {
-	return "live:v2:douyin:source:" + strconv.FormatInt(room.ID, 10) + ":" + room.ProviderRoomID + ":" + strconv.FormatInt(room.verifiedAt.Time.UnixMilli(), 10)
+	return "live:v2:" + room.Provider + ":source:" + strconv.FormatInt(room.ID, 10) + ":" + room.ProviderRoomID + ":" + strconv.FormatInt(room.verifiedAt.Time.UnixMilli(), 10)
 }
 
 func (s *Service) resolveDouyin(ctx context.Context, room Room) (Source, error) {
@@ -456,7 +458,7 @@ func (s *Service) resolveDouyin(ctx context.Context, room Room) (Source, error) 
 		if err != nil || selected.Format != "hls" || !secureStreamURL(mediaURL) || !isDouyinMediaHost(mediaURL.Hostname()) {
 			continue
 		}
-		if err = s.probePlaylist(ctx, mediaURL, 0); err == nil {
+		if err = s.probePlaylist(ctx, mediaURL, 0, Douyin); err == nil {
 			return Source{
 				URL: selected.URL, Format: selected.Format, Height: selected.Height,
 				Resolution: resolution(selected.Height), Provider: "douyin",
@@ -625,7 +627,7 @@ func formatRoom(room Room) map[string]any {
 		"user_nicename": room.Nickname, "user_nickname": room.Nickname,
 		"title": room.Title, "avatar": room.AvatarURL, "avatar_thumb": room.AvatarURL,
 		"thumb": room.CoverURL, "city": "", "nums": "1", "hotvotes": "0",
-		"type": "0", "type_val": "", "provider": "douyin",
+		"type": "0", "type_val": "", "provider": room.Provider,
 		"provider_room_id": room.ProviderRoomID, "source_page": room.ProviderPage,
 	}
 }
@@ -643,7 +645,7 @@ func scanRoom(row interface{ Scan(...any) error }) (Room, error) {
 	var room Room
 	err := row.Scan(
 		&room.ID, &room.RoomNo, &room.HostUserID, &room.Title,
-		&room.ProviderRoomID, &room.ProviderPage, &room.Status,
+		&room.Provider, &room.ProviderRoomID, &room.ProviderPage, &room.Status,
 		&room.Nickname, &room.AvatarURL, &room.CoverURL, &room.updatedAt, &room.profileUpdatedAt, &room.verifiedAt, &room.resolveStatus,
 	)
 	return room, err

@@ -49,7 +49,7 @@ func main() {
 		dependencies.DB, adminauth.New(dependencies.DB), auth.New(dependencies.DB, auth.Options{
 			LegacyAuthCode: cfg.LegacyAuthCode, LegacyTablePrefix: cfg.LegacyTablePrefix,
 		}), storageService,
-		wallet.New(dependencies.DB), live.New(dependencies.DB, dependencies.Redis),
+		wallet.New(dependencies.DB), live.New(dependencies.DB, dependencies.Redis, cfg.PublicURL),
 		cfg.MediaBaseURL, cfg.PublicURL, cfg.Environment, cfg.DataEncryptionKey, cfg.SMTP,
 	)
 	if err != nil {

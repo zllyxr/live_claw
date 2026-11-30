@@ -3,7 +3,9 @@ package live
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"github.com/zllyxr/live_claw/backend/internal/home"
 	"io"
 	"log/slog"
 	"net/http"
@@ -41,7 +43,7 @@ func TestProbePlaylistChecksMediaAndAlternateVariants(t *testing.T) {
 		{"error document", "#EXTM3U\n#EXTINF:2,\nlatest.ts", 200, "<html>not found</html>", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := New(nil, nil)
+			s := New(nil, nil, "https://example.test")
 			s.client.Transport = mediaTransport(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Hostname() != "pull.douyincdn.com" {
 					t.Fatalf("unexpected media host")
@@ -61,7 +63,7 @@ func TestProbePlaylistChecksMediaAndAlternateVariants(t *testing.T) {
 				}
 			})
 			root, _ := url.Parse("https://pull.douyincdn.com/root.m3u8")
-			if err := s.probePlaylist(context.Background(), root, 0); (err == nil) != tc.playable {
+			if err := s.probePlaylist(context.Background(), root, 0, Douyin); (err == nil) != tc.playable {
 				t.Fatalf("playability: %v", err)
 			}
 		})
@@ -69,6 +71,11 @@ func TestProbePlaylistChecksMediaAndAlternateVariants(t *testing.T) {
 }
 
 func TestMonitorOfflineLifecycleIntegration(t *testing.T) {
+	for _, provider := range []string{Douyin, XVLive} {
+		t.Run(provider, func(t *testing.T) { checkMonitorLifecycle(t, provider) })
+	}
+}
+func checkMonitorLifecycle(t *testing.T, provider string) {
 	dsn := os.Getenv("CLAW_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("requires isolated MySQL")
@@ -97,35 +104,50 @@ func TestMonitorOfflineLifecycleIntegration(t *testing.T) {
 	}
 	user, _ := exec("INSERT INTO users(username,password_hash) VALUES(?,'unused')", no).LastInsertId()
 	defer db.Exec("DELETE FROM users WHERE id=?", user)
-	id, _ := exec(`INSERT INTO live_rooms(room_no,host_user_id,provider_room_id,provider_page,status)
-		VALUES(?,?,?,'https://live.douyin.com/',1)`, no, user, no).LastInsertId()
+	page := "https://live.douyin.com/" + no
+	name := no
+	if provider == XVLive {
+		page, name, err = XVRoom(no)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, _ := exec(`INSERT INTO live_rooms(room_no,host_user_id,provider,provider_room_id,provider_page,status)
+       VALUES(?,?,?,?,?,1)`, no, user, provider, name, page).LastInsertId()
 	defer db.Exec("DELETE FROM live_rooms WHERE id=?", id)
 	exec("INSERT INTO douyin_room_profiles(live_room_id,verify_status,verified_at) VALUES(?,1,NOW(3) - INTERVAL 1 DAY)", id)
 	defer db.Exec("DELETE FROM douyin_room_profiles WHERE live_room_id=?", id)
 	exec("INSERT INTO im_conversations(id,conversation_type,status) VALUES(?,3,1)", no)
 	defer db.Exec("DELETE FROM im_conversations WHERE id=?", no)
-	s := New(db, nil)
+	s := New(db, nil, "https://example.test")
 	if runtimeDSN := os.Getenv("CLAW_TEST_LIVE_MYSQL_DSN"); runtimeDSN != "" {
 		runtimeDB, e := database.Open(ctx, runtimeDSN)
 		if e != nil {
 			t.Fatal(e)
 		}
 		defer runtimeDB.Close()
-		s = New(runtimeDB, nil)
+		s = New(runtimeDB, nil, "https://example.test")
 	}
 	healthy := false
 	s.client.Transport = mediaTransport(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Hostname() {
 		case "live.douyin.com":
 			return mediaReply(req, 200, `{"hd":"https://pull.douyincdn.com/room_720p.m3u8"}`), nil
-		case "pull.douyincdn.com":
+		case "www.xvlivecams.com":
+			data, _ := json.Marshal(map[string]string{"room_status": "public", "broadcaster_username": name, "hls_source": "https://edge.live.mmcdn.com/room_720p.m3u8"})
+			wrapped, _ := json.Marshal(string(data))
+			return mediaReply(req, 200, "window.initialRoomDossier = "+string(wrapped)+";"), nil
+		case "pull.douyincdn.com", "edge.live.mmcdn.com":
+			var resp *http.Response
 			if req.URL.Path == "/room_720p.m3u8" {
-				return mediaReply(req, 200, "#EXTM3U\n#EXTINF:2,\nlatest.ts"), nil
+				resp = mediaReply(req, 200, "#EXTM3U\n#EXTINF:2,\nlatest.ts")
+			} else if healthy {
+				resp = mediaReply(req, 206, "\x47\x00\x01")
+			} else {
+				resp = mediaReply(req, 404, "")
 			}
-			if healthy {
-				return mediaReply(req, 206, "\x47\x00\x01"), nil
-			}
-			return mediaReply(req, 404, ""), nil
+			resp.Header.Set("Access-Control-Allow-Origin", "*")
+			return resp, nil
 		default:
 			return nil, errors.New("unexpected upstream")
 		}
@@ -162,6 +184,23 @@ func TestMonitorOfflineLifecycleIntegration(t *testing.T) {
 	healthy = true
 	monitor()
 	states(1, 1, 1)
+	src, e := s.Resolve(ctx, user, no, true)
+	if e != nil || src.Provider != provider || src.RoomPage != page {
+		t.Fatalf("source mismatch: %v", e)
+	}
+	dashboard, e := home.NewSQLLoader(db, "/media").LiveRooms(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	found := false
+	for _, r := range dashboard {
+		if r.ID == id && r.Provider == provider && r.Pull == page {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("online source missing from dashboard")
+	}
 	if applied, e := s.recordProbe(ctx, stale, Source{}, ErrSourceUnavailable); applied || e != nil {
 		t.Fatalf("stale failure applied: %v %v", applied, e)
 	}

@@ -91,7 +91,7 @@ func TestIsHLSManifest(t *testing.T) {
 }
 
 func TestProbeDouyinRejectsInvalidRoomIDBeforeNetwork(t *testing.T) {
-	service := New(nil, nil)
+	service := New(nil, nil, "https://example.test")
 	if _, err := service.ProbeDouyin(context.Background(), "https://live.douyin.com/123"); !errors.Is(err, ErrSourceUnavailable) {
 		t.Fatalf("expected invalid room id to be rejected, got %v", err)
 	}

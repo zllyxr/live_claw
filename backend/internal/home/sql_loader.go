@@ -53,14 +53,14 @@ func (l *SQLLoader) LiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		       COALESCE(cover.bucket,''),COALESCE(cover.object_key,''),
 		       COALESCE(avatar.bucket,''),COALESCE(avatar.object_key,''),
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(u.nickname,''),u.username),
-		       room.provider,room.provider_room_id,
+		       room.provider,room.provider_room_id,room.provider_page,
 		       COALESCE(profile.cover_url,''),COALESCE(profile.avatar_url,'')
 		FROM live_rooms room
 		JOIN users u ON u.id=room.host_user_id AND u.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
 		LEFT JOIN media_assets cover ON cover.id=room.cover_asset_id AND cover.status=1
 		LEFT JOIN media_assets avatar ON avatar.id=u.avatar_asset_id AND avatar.status=1
-		WHERE room.status=1 AND room.provider='douyin' AND profile.verify_status=1
+		WHERE room.status=1 AND room.provider IN ('douyin','xvlive') AND profile.verify_status=1
 		ORDER BY room.sort_order DESC,room.last_seen_at DESC,room.id DESC
 		LIMIT 6`)
 	if err != nil {
@@ -75,7 +75,7 @@ func (l *SQLLoader) LiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		if err := rows.Scan(
 			&item.ID, &item.UID, &item.Stream, &item.Title,
 			&coverBucket, &coverKey, &avatarBucket, &avatarKey,
-			&item.UserNickname, &item.Provider, &item.ProviderRoomID,
+			&item.UserNickname, &item.Provider, &item.ProviderRoomID, &item.Pull,
 			&remoteCover, &remoteAvatar,
 		); err != nil {
 			return nil, err

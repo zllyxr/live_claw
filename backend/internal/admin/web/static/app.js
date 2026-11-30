@@ -32,7 +32,7 @@
     payments: ["支付管理", "支付通道与充值", "BEpusdt、银行卡收款、充值商品与订单审核"],
     games: ["游戏管理", "游戏与捕鱼场", "固定 300 桌、每桌 4 座，倍率 1 / 5 / 10"],
     gifts: ["礼物管理", "直播礼物", "管理直播间的礼物图标、送礼特效和星币价格"],
-    live: ["抖音直播", "抖音直播间", "v2 仅允许经过审核的抖音 PAGE 直播"],
+    live: ["直播管理", "直播间", "查看直播来源、拉流状态和上下架记录"],
     lottery: ["彩票管理", "彩种、玩法与期号", "开奖先封盘，所有变更写入审计日志"],
     sports: ["体育管理", "赛事与盘口", "维护赛事、赔率、赛果并提交 Scheduler 结算"],
     bets: ["投注管理", "全平台投注", "统一查看彩票、体育和游戏投注与派彩"],
@@ -636,7 +636,7 @@
     ).join("") + "</section>";
     const architecture = panel("v2 本地架构状态", "前端与后台均读取 claw_v2，旧业务接口不再参与运行", [
       ["聚合首页 API", "已接入"], ["不可变资金账本", "已接入"],
-      ["抖音单一直播源", "已接入"], ["原生 Go IM", "已接入"],
+      ["抖音 / XV Live", "已接入"], ["原生 Go IM", "已接入"],
       ["彩票/体育账本", "已接入"], ["后台 RBAC 与审计", "已接入"]
     ].map((item) => '<div><span>' + item[0] + "</span><strong>" + item[1] + "</strong></div>")
       .join("").replace(/^/, '<div class="migration-list">').concat("</div>"));
@@ -1235,12 +1235,13 @@
     state.cache.live = data.items;
     if (has("live.rooms.write")) {
       actions.insertAdjacentHTML("afterbegin",
-        '<button class="layui-btn" data-action="live-create">新增抖音房间</button>');
+        '<button class="layui-btn" data-action="live-create">新增直播间</button>');
     }
     const roomTable = table([
       { label: "直播间", render: (row) => "<strong>" + esc(row.title) + "</strong><br><small>" + esc(row.room_no) + "</small>", className: "wrap" },
       { label: "主播", render: (row) => esc(row.nickname || row.host_name) + "<br><small>ID " + esc(row.host_user_id) + "</small>" },
-      { label: "抖音房间", render: (row) => {
+      { label: "直播来源", render: (row) => row.provider === "xvlive" ? "XV Live" : "抖音" },
+      { label: "来源房间", render: (row) => {
         const providerPage = safeHTTPURL(row.provider_page);
         const label = row.provider_room_id || row.provider_page || "—";
         return providerPage ? '<a href="' + esc(providerPage) +
@@ -1261,7 +1262,7 @@
       hasMore: data.has_more,
       remote: { path: "/admin/api/live/rooms", cacheName: "live" }
     });
-    content.innerHTML = panel("直播间列表", "数据库和接口双重限制 provider=douyin", roomTable);
+    content.innerHTML = panel("直播间列表", "按直播来源、主播或房间标识查看状态", roomTable);
   }
 
   async function lotteryView(loadContext) {
@@ -1688,7 +1689,7 @@
       group: "业务功能",
       description: "设置允许接入的直播来源和解析结果缓存时间。",
       fields: [
-        { path: "allowed", label: "允许的直播来源", type: "list", required: true, placeholder: "douyin", help: "多个来源用逗号或换行分隔。" },
+        { path: "allowed", label: "允许的直播来源", type: "list", required: true, placeholder: "douyin, xvlive", help: "多个来源用逗号或换行分隔。" },
         { path: "resolve_cache_seconds", label: "解析缓存时间", type: "number", unit: "秒", min: 0, max: 3600, step: 1, integer: true, required: true }
       ]
     },
@@ -2306,6 +2307,7 @@
     const searchInputID = "live-host-keyword-" + suffix;
     const resultsID = "live-host-results-" + suffix;
     const selectedID = "live-host-selected-" + suffix;
+    const providerInputID = "live-provider-" + suffix;
     const roomInputID = "live-provider-room-" + suffix;
     const statusInputID = "live-room-status-" + suffix;
     const sortInputID = "live-room-sort-" + suffix;
@@ -2332,6 +2334,11 @@
       '<label for="' + sortInputID + '"><span>排序</span><input id="' + sortInputID +
       '" type="number" value="' + esc(room.sort_order || 0) + '"></label></div>' : "";
 
+    const provider = editing ? room.provider : "douyin";
+    const providerField = has("live.write") ?
+      '<label class="live-room-field" for="' + providerInputID + '"><span>直播来源</span><select id="' + providerInputID + '"' +
+      (editing ? " disabled" : "") + '><option value="douyin">抖音</option><option value="xvlive"' +
+      (provider === "xvlive" ? " selected" : "") + '>XV Live</option></select></label>' : "";
     const html = '<div id="' + modalID + '" class="live-create-modal">' +
       '<form id="' + searchFormID + '" class="live-host-search">' +
       '<label for="' + searchInputID + '"><span>选择现有主播</span>' +
@@ -2341,13 +2348,13 @@
       '<span class="inline-note live-create-note">仅显示启用用户；选择后昵称、头像、封面和标题由服务器自动带出。</span>' +
       '<div id="' + resultsID + '" class="live-host-results"><span class="live-host-loading">正在加载主播…</span></div>' +
       '<div id="' + selectedID + '" class="live-host-selected"><span>尚未选择主播</span></div>' +
-      '<label class="live-room-field" for="' + roomInputID + '"><span>抖音房间 ID</span>' +
-      '<input id="' + roomInputID + '" type="text" inputmode="numeric" maxlength="128" ' +
+      providerField + '<label class="live-room-field" for="' + roomInputID + '"><span>来源房间号或用户名</span>' +
+      '<input id="' + roomInputID + '" type="text" maxlength="128" ' +
       'autocomplete="off" value="' + esc(editing ? room.provider_room_id : "") +
-      '" placeholder="例如 826694648629"></label>' + editFields +
+      '" placeholder="填写房间标识"></label>' + editFields +
       '<span class="inline-note live-create-note">' + (editing ?
         "更换主播、房间 ID 或设为在线时会先探测直播流，再保存资料。" :
-        "这里只填写房间 ID，不要粘贴整条网址；探测成功后会立即上线。") + "</span>" +
+        "抖音填写房间号，XV Live 填写主播用户名。探测成功后上线。") + "</span>" +
       "</div>";
 
     function hostAvatar(host) {
@@ -2419,7 +2426,7 @@
 
     layer.open({
       type: 1,
-      title: editing ? "编辑抖音直播间" : "新增抖音直播间",
+      title: editing ? "编辑直播间" : "新增直播间",
       skin: "live-create-layer",
       area: ["760px", "min(780px, calc(100vh - 60px))"],
       content: html,
@@ -2460,8 +2467,10 @@
           notify("请先选择主播", true);
           return;
         }
-        if (!/^[0-9A-Za-z_-]{3,128}$/.test(providerRoomID)) {
-          notify("请输入正确的抖音房间 ID", true);
+        const selectedProvider = document.getElementById(providerInputID)?.value || provider;
+        const validID = selectedProvider === "xvlive" ? /^[a-z0-9_]{3,64}$/i : /^[0-9A-Za-z_-]{3,128}$/;
+        if (!validID.test(providerRoomID)) {
+          notify(selectedProvider === "xvlive" ? "请输入 XV Live 主播用户名" : "请输入抖音房间 ID", true);
           roomInput?.focus();
           return;
         }
@@ -2480,7 +2489,7 @@
         try {
           const body = {
             host_user_id: String(selectedHost.id),
-            provider_room_id: providerRoomID
+            provider: selectedProvider, provider_room_id: providerRoomID
           };
           if (editing) {
             body.status = status;

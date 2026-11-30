@@ -48,6 +48,7 @@ type LiveRoom struct {
 	OnlineCount    int64  `json:"nums"`
 	Provider       string `json:"provider"`
 	ProviderRoomID string `json:"provider_room_id"`
+	Pull           string `json:"pull"`
 }
 
 type SportsOption struct {

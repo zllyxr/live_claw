@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -13,8 +14,8 @@ func secureStreamURL(u *url.URL) bool {
 }
 
 // Only follow playlist references under the same CDN trust policy as the root.
-func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool) (*http.Response, error) {
-	if !secureStreamURL(u) || !isDouyinMediaHost(u.Hostname()) {
+func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool, provider string) (*http.Response, error) {
+	if !secureStreamURL(u) || !(provider == Douyin && isDouyinMediaHost(u.Hostname()) || provider == XVLive && xvMediaHost(u.Hostname())) {
 		return nil, ErrSourceUnavailable
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -22,7 +23,12 @@ func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool) (*http
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
-	req.Header.Set("Referer", "https://live.douyin.com/")
+	if provider == XVLive {
+		req.Header.Set("Origin", s.origin)
+		req.Header.Set("Referer", s.origin+"/")
+	} else {
+		req.Header.Set("Referer", "https://live.douyin.com/")
+	}
 	if segment {
 		req.Header.Set("Range", "bytes=0-511")
 	}
@@ -30,15 +36,16 @@ func (s *Service) getMedia(ctx context.Context, u *url.URL, segment bool) (*http
 	if err != nil {
 		return nil, err
 	}
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
+	cors := res.Header.Get("Access-Control-Allow-Origin")
+	if res.StatusCode < 200 || res.StatusCode >= 300 || (provider == XVLive && cors != "*" && (s.origin == "" || cors != s.origin)) {
 		res.Body.Close()
 		return nil, ErrSourceUnavailable
 	}
 	return res, nil
 }
 
-func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int) error {
-	res, err := s.getMedia(ctx, u, false)
+func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int, provider string) error {
+	res, err := s.getMedia(ctx, u, false, provider)
 	if err != nil {
 		return err
 	}
@@ -47,7 +54,10 @@ func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int) erro
 	if err != nil || len(body) > 1<<20 || !isHLSManifest(body) {
 		return ErrSourceUnavailable
 	}
-	var variants []string
+	type rendition struct{ uri, audio string }
+	var variants []rendition
+	audioGroups := map[string]string{}
+	var group, initURI string
 	segment := ""
 	isVariant := false
 	for _, raw := range strings.Split(string(body), "\n") {
@@ -55,12 +65,19 @@ func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int) erro
 		switch {
 		case line == "#EXT-X-ENDLIST":
 			return ErrSourceUnavailable
+		case strings.HasPrefix(line, "#EXT-X-MAP:") && provider == XVLive:
+			initURI = hlsAttr(hlsURI, line)
+		case strings.HasPrefix(line, "#EXT-X-MEDIA:") && strings.Contains(line, "TYPE=AUDIO") && provider == XVLive:
+			if id := hlsAttr(hlsGroup, line); id != "" {
+				audioGroups[id] = hlsAttr(hlsURI, line)
+			}
 		case strings.HasPrefix(line, "#EXT-X-STREAM-INF:"):
+			group = hlsAttr(variantAudio, line)
 			isVariant = true
 		case line == "" || strings.HasPrefix(line, "#"):
 			continue
 		case isVariant:
-			variants = append(variants, line)
+			variants = append(variants, rendition{line, group})
 			isVariant = false
 		default:
 			segment = line
@@ -68,21 +85,42 @@ func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int) erro
 	}
 	if len(variants) > 0 && depth < 2 {
 		for _, variant := range variants[:min(len(variants), 3)] {
-			next, err := res.Request.URL.Parse(variant)
-			if err == nil && s.probePlaylist(ctx, next, depth+1) == nil {
-				return nil
+			next, err := res.Request.URL.Parse(variant.uri)
+			if err != nil || s.probePlaylist(ctx, next, depth+1, provider) != nil {
+				continue
 			}
+			audio, defined := audioGroups[variant.audio]
+			if provider == XVLive && variant.audio != "" && !defined {
+				continue
+			}
+			if audio != "" {
+				track, e := res.Request.URL.Parse(audio)
+				if e != nil || s.probePlaylist(ctx, track, depth+1, provider) != nil {
+					continue
+				}
+			}
+			return nil
 		}
 		return ErrSourceUnavailable
 	}
 	if segment == "" {
 		return ErrSourceUnavailable
 	}
+	if initURI != "" {
+		init, err := res.Request.URL.Parse(initURI)
+		if err != nil || s.probeMedia(ctx, init, provider) != nil {
+			return ErrSourceUnavailable
+		}
+	}
 	next, err := res.Request.URL.Parse(segment)
 	if err != nil {
 		return err
 	}
-	media, err := s.getMedia(ctx, next, true)
+	return s.probeMedia(ctx, next, provider)
+}
+
+func (s *Service) probeMedia(ctx context.Context, next *url.URL, provider string) error {
+	media, err := s.getMedia(ctx, next, true, provider)
 	if err != nil {
 		return err
 	}
@@ -93,4 +131,11 @@ func (s *Service) probePlaylist(ctx context.Context, u *url.URL, depth int) erro
 		return ErrSourceUnavailable
 	}
 	return nil
+}
+
+func hlsAttr(pattern *regexp.Regexp, line string) string {
+	if m := pattern.FindStringSubmatch(line); len(m) > 1 {
+		return m[1]
+	}
+	return ""
 }

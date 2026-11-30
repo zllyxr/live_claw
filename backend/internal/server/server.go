@@ -146,7 +146,7 @@ func (s *Server) compat(w http.ResponseWriter, r *http.Request) {
 	switch service {
 	case "Home.getConfig":
 		writeCompat(w, 0, "", map[string]any{
-			"site_name": "星域", "currency_name": "星币", "live_provider": "douyin",
+			"site_name": "星域", "currency_name": "星币", "live_provider": "douyin", "live_providers": []string{"douyin", "xvlive"},
 			"invite_code_format": "xxx-xxxx", "backend_version": "v2",
 		})
 	case "Home.getLogin":
@@ -457,7 +457,7 @@ func (s *Server) writeLiveCompat(w http.ResponseWriter, err error, data any) {
 		return
 	}
 	if errors.Is(err, live.ErrSourceUnavailable) {
-		writeCompat(w, 1002, "抖音直播流暂不可用，请稍后重试", nil)
+		writeCompat(w, 1002, "直播流暂不可用，请稍后重试", nil)
 		return
 	}
 	s.logger.Error("live request", "error", err)

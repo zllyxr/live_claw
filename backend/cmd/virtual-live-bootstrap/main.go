@@ -192,7 +192,7 @@ func run(opts options, logger *slog.Logger) error {
 	result.LiveRoomID = liveRoomID
 	result.RoomNo = roomNo
 
-	source, err := live.New(db, nil).Resolve(ctx, host.ID, roomNo, true)
+	source, err := live.New(db, nil, cfg.PublicURL).Resolve(ctx, host.ID, roomNo, true)
 	if err != nil {
 		_, _ = db.ExecContext(ctx, "UPDATE live_rooms SET status=0 WHERE id=?", liveRoomID)
 		return fmt.Errorf("Douyin room cannot be relayed and was left offline: %w", err)

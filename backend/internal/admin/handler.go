@@ -59,7 +59,7 @@ type Handler struct {
 }
 
 type liveSourceProber interface {
-	ProbeDouyin(context.Context, string) (live.Source, error)
+	Probe(context.Context, string, string) (live.Source, error)
 }
 
 func noStoreAdminStatic(next http.Handler) http.Handler {

@@ -85,7 +85,7 @@ func (s *Server) compatRoomFromRequest(r *http.Request) (compatLiveRoom, error) 
 	if stream != "" && liveUserID > 0 {
 		err := s.db.QueryRowContext(r.Context(), `
 			SELECT id,host_user_id,room_no FROM live_rooms
-			WHERE room_no=? AND host_user_id=? AND status=1 AND provider='douyin'`,
+			WHERE room_no=? AND host_user_id=? AND status=1 AND provider IN ('douyin','xvlive')`,
 			stream, liveUserID,
 		).Scan(&room.ID, &room.HostUserID, &room.RoomNo)
 		return room, err
@@ -93,13 +93,13 @@ func (s *Server) compatRoomFromRequest(r *http.Request) (compatLiveRoom, error) 
 	if stream != "" {
 		err := s.db.QueryRowContext(r.Context(), `
 			SELECT id,host_user_id,room_no FROM live_rooms
-			WHERE room_no=? AND status=1 AND provider='douyin'`, stream,
+			WHERE room_no=? AND status=1 AND provider IN ('douyin','xvlive')`, stream,
 		).Scan(&room.ID, &room.HostUserID, &room.RoomNo)
 		return room, err
 	}
 	err := s.db.QueryRowContext(r.Context(), `
 		SELECT id,host_user_id,room_no FROM live_rooms
-		WHERE host_user_id=? AND status=1 AND provider='douyin'
+		WHERE host_user_id=? AND status=1 AND provider IN ('douyin','xvlive')
 		ORDER BY sort_order DESC,id DESC LIMIT 1`, liveUserID,
 	).Scan(&room.ID, &room.HostUserID, &room.RoomNo)
 	return room, err
@@ -264,7 +264,7 @@ func (s *Server) createLiveGift(
 	var currentHostUserID int64
 	err = tx.QueryRowContext(ctx, `
 		SELECT host_user_id FROM live_rooms
-		WHERE id=? AND room_no=? AND status=1 AND provider='douyin'
+		WHERE id=? AND room_no=? AND status=1 AND provider IN ('douyin','xvlive')
 		FOR SHARE`,
 		room.ID, room.RoomNo,
 	).Scan(&currentHostUserID)

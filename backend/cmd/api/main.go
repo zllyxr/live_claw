@@ -67,7 +67,7 @@ func main() {
 	}
 	imService := im.New(dependencies.DB, dependencies.Redis)
 	imService.SetMediaBaseURL(cfg.MediaBaseURL)
-	liveService := live.New(dependencies.DB, dependencies.Redis)
+	liveService := live.New(dependencies.DB, dependencies.Redis, cfg.PublicURL)
 	apiServer := server.New(
 		dependencies.DB, dependencies.Redis, authService,
 		home.New(home.NewSQLLoader(dependencies.DB, cfg.MediaBaseURL), dependencies.Redis, logger),
