@@ -31,7 +31,7 @@
         </view>
       </view>
       <text class="preview-name">{{ nickname || t("misc.common.defaultUser") }}</text>
-      <view class="id-chip">ID · {{ user?.liang_name || user?.id || "—" }}</view>
+      <view class="id-chip">ID · {{ displayUserId(user?.liang_name || user?.id || user?.uid) }}</view>
     </view>
 
     <!-- 表单 -->
@@ -96,6 +96,7 @@
 </template>
 
 <script setup lang="ts">
+import { displayUserId } from "@/utils/format";
 import { computed, ref } from "vue";
 import { onLoad, onUnload } from "@dcloudio/uni-app";
 import { getBaseInfo, updateAvatar, updateUserBg, updateUserFields, uploadOne } from "@/api/services";

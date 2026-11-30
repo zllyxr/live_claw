@@ -5,7 +5,7 @@
         <image class="avatar" :src="avatarOf(item)" mode="aspectFill" />
         <view class="main">
           <text class="name">{{ nameOf(item) }}</text>
-          <text class="desc">{{ item.signature || `ID：${item.id || item.uid || ''}` }}</text>
+          <text class="desc">{{ item.signature || `ID：${displayUserId(item.liang_name || item.id || item.uid)}` }}</text>
         </view>
         <button v-if="!isSelf(item)" class="ghost-button follow" @tap.stop="follow(item)">
           {{ Number(item.isattention || item.isattent || 0) ? t("misc.common.followed") : t("misc.common.follow") }}
@@ -17,6 +17,7 @@
 </template>
 
 <script setup lang="ts">
+import { displayUserId } from "@/utils/format";
 import { ref } from "vue";
 import { onLoad, onPullDownRefresh, onReachBottom } from "@dcloudio/uni-app";
 import EmptyState from "@/components/EmptyState.vue";

@@ -8,7 +8,7 @@
         <view class="name-row">
           <text class="name">{{ name }}</text>
           <ProfileBadges :profile="user" />
-          <text class="uid">ID：{{ user?.liang_name || user?.id || uid }}</text>
+          <text class="uid">ID：{{ displayUserId(user?.liang_name || user?.id || user?.uid || uid) }}</text>
         </view>
         <text class="signature">{{ user?.signature || t("misc.common.noSignature") }}</text>
         <view class="stats">
@@ -58,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import { displayUserId } from "@/utils/format";
 import { computed, ref } from "vue";
 import { onLoad, onPullDownRefresh, onShow } from "@dcloudio/uni-app";
 import ProfileBadges from "@/components/ProfileBadges.vue";

@@ -67,13 +67,14 @@ func main() {
 	}
 	imService := im.New(dependencies.DB, dependencies.Redis)
 	imService.SetMediaBaseURL(cfg.MediaBaseURL)
+	liveService := live.New(dependencies.DB, dependencies.Redis)
 	apiServer := server.New(
 		dependencies.DB, dependencies.Redis, authService,
 		home.New(home.NewSQLLoader(dependencies.DB, cfg.MediaBaseURL), dependencies.Redis, logger),
 		apprelease.New(dependencies.DB, storageService),
 		lottery.New(dependencies.DB, walletService, cfg.MediaBaseURL),
 		sports.New(dependencies.DB, walletService),
-		live.New(dependencies.DB, dependencies.Redis),
+		liveService,
 		invite.New(dependencies.DB),
 		storageService, walletService, paymentService, imService, cfg.MediaBaseURL, cfg.PublicURL,
 		cfg.Environment, cfg.DataEncryptionKey, logger,
@@ -84,6 +85,13 @@ func main() {
 		os.Exit(1)
 	}
 	apiServer.SetVerificationMailerProvider(verificationMailer)
+	monitorCtx, stopMonitor := context.WithCancel(ctx)
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		liveService.Monitor(monitorCtx, logger)
+	}()
+	defer func() { stopMonitor(); <-monitorDone }()
 	err = servicehost.Serve(
 		ctx, "api", servicehost.Address("V2_API_LISTEN_ADDR", cfg.ListenAddress),
 		apiServer.Handler(), cfg.ShutdownGrace, logger,

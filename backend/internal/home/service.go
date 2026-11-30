@@ -10,6 +10,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const LiveRoomCacheKey = "home:v2:live"
+
 type Loader interface {
 	Banners(context.Context) ([]Banner, error)
 	LiveRooms(context.Context) ([]LiveRoom, error)
@@ -43,7 +45,7 @@ func (s *Service) Dashboard(ctx context.Context, user *UserSummary) Dashboard {
 	}()
 	go func() {
 		defer wait.Done()
-		items, stale, err := loadCached(ctx, s.cache, "home:v2:live", 15*time.Second, s.loader.LiveRooms)
+		items, stale, err := loadCached(ctx, s.cache, LiveRoomCacheKey, 15*time.Second, s.loader.LiveRooms)
 		result.Live = makeSection(s.logger, "live", items, stale, err, now)
 	}()
 	go func() {

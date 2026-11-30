@@ -63,6 +63,7 @@ export default {
       video.style.objectFit = "cover";
       video.style.background = "#070709";
       video.addEventListener("canplay", () => this.notify("handleCanPlay"));
+      video.addEventListener("ended", () => this.notify("handlePlaybackError", { reason: "ended" }));
       video.addEventListener("error", () => {
         if (!this.hls) {
           this.notify("handlePlaybackError", { reason: "media" });

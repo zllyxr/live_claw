@@ -21,6 +21,7 @@
       object-fit="cover"
       :controls="false"
       :show-center-play-btn="false"
+      @ended="onLiveVideoError"
       @canplay="onLiveVideoCanPlay"
       @error="onLiveVideoError"
     />
@@ -34,7 +35,7 @@
         <text class="fallback-description">
           {{ resolvingStream ? t("live.connectingSignal") : t("live.noSignal") }}
         </text>
-        <button v-if="src && !resolvingStream" @tap="() => resolveRoomStream()">{{ t("live.retryStream") }}</button>
+        <button v-if="src && !resolvingStream" @tap="retryStreamManually">{{ t("live.retryStream") }}</button>
       </view>
     </view>
 
@@ -49,7 +50,7 @@
         </view>
         <view class="anchor-copy">
           <text class="anchor-name">{{ anchorName }}</text>
-          <text class="anchor-id">ID: {{ liveUid || "0" }}</text>
+          <text class="anchor-id">ID: {{ displayUserId(liveUid) }}</text>
         </view>
         <button class="follow-chip" :class="{ followed }" @tap.stop="followAnchor">
           {{ followed ? t("live.followedShort") : t("live.follow") }}
@@ -239,7 +240,7 @@
             <image class="user-avatar" :src="userAvatar(selectedUser)" mode="aspectFill" />
             <view class="user-main">
               <text class="user-name">{{ userName(selectedUser) }}</text>
-              <text class="user-id">ID: {{ userId(selectedUser) || "-" }}</text>
+              <text class="user-id">ID: {{ displayUserId(selectedUser?.liang_name || userId(selectedUser)) }}</text>
             </view>
           </view>
           <view v-if="selectedUser" class="manage-actions">
@@ -253,7 +254,7 @@
             <image class="user-avatar" :src="userAvatar(item)" mode="aspectFill" />
             <view class="user-main">
               <text class="user-name">{{ userName(item) }}</text>
-              <text class="user-id">ID: {{ userId(item) || "-" }}</text>
+              <text class="user-id">ID: {{ displayUserId(item.liang_name || userId(item)) }}</text>
             </view>
             <button class="row-action" @tap.stop="chooseManageUser(item)">{{ t("live.manage") }}</button>
           </view>
@@ -513,9 +514,10 @@
 </template>
 
 <script setup lang="ts">
+import { displayUserId } from "@/utils/format";
 import GiftEffect from "@/components/GiftEffect.vue";
 import { computed, nextTick, onUnmounted, ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
 // #ifdef APP-PLUS
 import AppLiveVideo from "@/components/AppLiveVideo.vue";
 // #endif
@@ -575,6 +577,11 @@ const anchorAvatar = ref(BRAND_ICON_ROUND);
 const roomVotes = ref("0");
 const initialNums = ref("0");
 let leavingRoom = false;
+let disposed = false;
+let visible = true;
+let pendingOfflineMessage = "";
+let resolveRequest = 0;
+let roomCheckTimer: ReturnType<typeof setTimeout> | undefined;
 const followed = ref(false);
 const isMuted = ref(true);
 const panel = ref<Panel>("");
@@ -918,7 +925,18 @@ async function refreshLiveUsers() {
     return;
   }
   const info = await getLiveUserListInfo(liveUid.value, stream.value, 1);
-  applyLiveUserListInfo(info);
+  if (!leavingRoom && !disposed) applyLiveUserListInfo(info);
+}
+
+// Also notice rooms closed by the monitor while the player is buffering.
+async function checkRoomStatus() {
+  if (disposed || leavingRoom) return;
+  try {
+    await refreshLiveUsers();
+  } catch (error: any) {
+    if (error?.code === 1001) exitOfflineRoom(error.message);
+  }
+  if (!disposed && !leavingRoom) roomCheckTimer = setTimeout(checkRoomStatus, 30000);
 }
 
 function vipTypeOf(source: unknown) {
@@ -1214,7 +1232,7 @@ function playH5Video(video: HTMLVideoElement) {
   });
 }
 
-async function attachHlsPreview() {
+async function attachHlsPreview(request: number) {
   if (!/\.m3u8(\?|#|$)/i.test(playSrc.value)) {
     return;
   }
@@ -1241,7 +1259,7 @@ async function attachHlsPreview() {
   try {
     const mod = await import("hls.js");
     const Hls = mod.default;
-    if (!Hls.isSupported()) {
+    if (request !== resolveRequest || leavingRoom || disposed || !Hls.isSupported()) {
       return;
     }
     destroyHlsPreview();
@@ -1291,12 +1309,16 @@ async function attachHlsPreview() {
 }
 
 async function resolveRoomStream(nextSource: unknown = src.value, forceRefresh = false) {
+  if (disposed || leavingRoom) return;
+  const request = ++resolveRequest;
+  const current = () => request === resolveRequest && !disposed && !leavingRoom;
   const sourcePage = deepDecode(nextSource);
   src.value = sourcePage;
   playSrc.value = "";
   streamError.value = "";
   destroyHlsPreview();
   if (!sourcePage) {
+    resolvingStream.value = false;
     streamError.value = t("live.streamUnavailable");
     return;
   }
@@ -1311,20 +1333,45 @@ async function resolveRoomStream(nextSource: unknown = src.value, forceRefresh =
       }
     }
     const resolved = await resolveLiveStream(mediaSource);
+    if (!current()) return;
     if (resolved.src) {
       playSrc.value = resolved.src;
-      await attachHlsPreview();
+      await attachHlsPreview(request);
       return;
     }
     streamError.value = resolved.reason || t("live.noPlayableStream");
   } catch (error: any) {
+    if (!current()) return;
+    if (error?.code === 1001) {
+      exitOfflineRoom(error.message);
+      return;
+    }
     streamError.value = error?.message || t("live.streamFetchFailed");
   } finally {
-    resolvingStream.value = false;
+    if (request === resolveRequest) resolvingStream.value = false;
   }
+  if (current()) retryDirectSource();
 }
 
-async function retryDirectSource() {
+function exitOfflineRoom(message: string) {
+  if (disposed || leavingRoom) return;
+  if (!visible) {
+    pendingOfflineMessage = message;
+    return;
+  }
+  playSrc.value = "";
+  destroyHlsPreview();
+  uni.showToast({ title: message, icon: "none" });
+  void leaveRoom();
+}
+
+function retryStreamManually() {
+  onLiveVideoCanPlay();
+  void resolveRoomStream(src.value, true);
+}
+
+function retryDirectSource() {
+  if (disposed || leavingRoom || resolvingStream.value || directRefreshTimer) return;
   const isServerResolvedSource = Boolean(
     src.value &&
     !isPlayableLiveUrl(src.value) &&
@@ -1332,15 +1379,14 @@ async function retryDirectSource() {
     stream.value
   );
   if (!isServerResolvedSource || directRefreshAttempts >= 4) {
+    playSrc.value = "";
+    destroyHlsPreview();
     streamError.value = t("live.streamPlaybackFailed");
-    return;
-  }
-  if (resolvingStream.value || directRefreshTimer) {
     return;
   }
   directRefreshAttempts += 1;
   streamError.value = t("live.streamUpdating");
-  const retryDelays = [500, 1500, 4000, 8000];
+  const retryDelays = [1000, 3000, 7000, 10000];
   directRefreshTimer = setTimeout(() => {
     directRefreshTimer = undefined;
     void resolveRoomStream(src.value, true);
@@ -1372,7 +1418,11 @@ async function initRoom() {
   }
   try {
     if (isLoggedIn()) {
-      const enterInfo = await enterLiveRoom(liveUid.value, stream.value).catch(() => undefined);
+      const enterInfo = await enterLiveRoom(liveUid.value, stream.value).catch((error) => {
+        if (error?.code === 1001) exitOfflineRoom(error.message);
+        return undefined;
+      });
+      if (disposed || leavingRoom) return;
       applyLiveUserListInfo(enterInfo);
       configureTrial(enterInfo);
       connectLiveSocket(enterInfo);
@@ -1384,7 +1434,8 @@ async function initRoom() {
       configureTrial();
       disconnectLiveSocket();
     }
-    await refreshLiveUsers().catch(() => undefined);
+    if (disposed || leavingRoom) return;
+    void checkRoomStatus();
     void getGuardList(liveUid.value, 1).then((list) => {
       guards.value = list;
     }).catch(() => undefined);
@@ -2005,6 +2056,8 @@ async function leaveRoom() {
     return;
   }
   leavingRoom = true;
+  clearTimeout(roomCheckTimer);
+  clearTimeout(directRefreshTimer);
   const client = liveSocketClient;
   liveSocketClient = undefined;
   socketConnected.value = false;
@@ -2023,6 +2076,12 @@ async function leaveRoom() {
     ]);
   }
   clearTrialCountdown();
+  if (disposed) return;
+  if (!visible) {
+    leavingRoom = false;
+    pendingOfflineMessage ||= t("live.hostAway");
+    return;
+  }
   const pages = getCurrentPages();
   if (pages.length > 1) {
     uni.navigateBack();
@@ -2060,7 +2119,15 @@ onLoad((query) => {
   void initRoom();
 });
 
+onHide(() => { visible = false; });
+onShow(() => {
+  visible = true;
+  if (pendingOfflineMessage) exitOfflineRoom(pendingOfflineMessage);
+});
+
 onUnmounted(() => {
+  disposed = true;
+  clearTimeout(roomCheckTimer);
   if (liveSocketClient) {
     void liveSocketClient.leave();
     liveSocketClient = undefined;

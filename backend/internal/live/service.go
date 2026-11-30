@@ -32,20 +32,23 @@ type Service struct {
 	db     *sql.DB
 	redis  *redis.Client
 	client *http.Client
-	now    func() time.Time
 }
 
 type Room struct {
-	ID             int64
-	RoomNo         string
-	HostUserID     int64
-	Title          string
-	ProviderRoomID string
-	ProviderPage   string
-	Status         int
-	Nickname       string
-	AvatarURL      string
-	CoverURL       string
+	ID               int64
+	RoomNo           string
+	HostUserID       int64
+	Title            string
+	ProviderRoomID   string
+	ProviderPage     string
+	Status           int
+	Nickname         string
+	AvatarURL        string
+	CoverURL         string
+	updatedAt        time.Time
+	profileUpdatedAt time.Time
+	verifiedAt       sql.NullTime
+	resolveStatus    int
 }
 
 type Source struct {
@@ -66,11 +69,16 @@ func New(db *sql.DB, redisClient *redis.Client) *Service {
 	transport.MaxIdleConnsPerHost = 4
 	transport.ResponseHeaderTimeout = 12 * time.Second
 	return &Service{
-		db: db, redis: redisClient, now: time.Now,
+		db: db, redis: redisClient,
 		client: &http.Client{
 			Transport: transport, Timeout: 25 * time.Second,
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
-				if len(via) >= 4 || !isDouyinHost(request.URL.Hostname()) {
+				originIsMedia := len(via) > 0 && isDouyinMediaHost(via[0].URL.Hostname())
+				validHost := isDouyinHost(request.URL.Hostname())
+				if originIsMedia {
+					validHost = isDouyinMediaHost(request.URL.Hostname())
+				}
+				if len(via) >= 4 || !validHost || !secureStreamURL(request.URL) {
 					return errors.New("douyin redirect rejected")
 				}
 				return nil
@@ -94,7 +102,7 @@ func (s *Service) Hot(ctx context.Context, page int, pageSize int) ([]map[string
 		       room.provider_room_id,room.provider_page,room.status,
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 		       COALESCE(NULLIF(profile.avatar_url,''),''),
-		       COALESCE(NULLIF(profile.cover_url,''),'')
+		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
 		FROM live_rooms room
 		JOIN users user ON user.id=room.host_user_id AND user.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -127,7 +135,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			       room.provider_room_id,room.provider_page,room.status,
 			       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 			       COALESCE(NULLIF(profile.avatar_url,''),''),
-			       COALESCE(NULLIF(profile.cover_url,''),'')
+			       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
 			FROM live_rooms room
 			JOIN users user ON user.id=room.host_user_id AND user.status=1
 			LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -141,7 +149,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			       room.provider_room_id,room.provider_page,room.status,
 			       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 			       COALESCE(NULLIF(profile.avatar_url,''),''),
-			       COALESCE(NULLIF(profile.cover_url,''),'')
+			       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
 			FROM live_rooms room
 			JOIN users user ON user.id=room.host_user_id AND user.status=1
 			LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -257,6 +265,16 @@ func (s *Service) joinConversation(ctx context.Context, room Room, userID int64)
 		return "", err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	var activeID int64
+	err = tx.QueryRowContext(ctx, `
+        SELECT id FROM live_rooms WHERE id=? AND host_user_id=? AND provider_room_id=? AND status=1 FOR SHARE`,
+		room.ID, room.HostUserID, room.ProviderRoomID).Scan(&activeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrRoomNotFound
+	}
+	if err != nil {
+		return "", err
+	}
 	if _, err = tx.ExecContext(ctx, `
 		INSERT INTO im_conversations
 			(id,conversation_type,direct_key,title,status,created_by)
@@ -344,7 +362,7 @@ func (s *Service) Resolve(
 		return Source{}, err
 	}
 	cacheKey := sourceCacheKey(room)
-	if !refresh && s.redis != nil {
+	if !refresh && s.redis != nil && room.resolveStatus == 1 {
 		cached, cacheErr := s.redis.Get(ctx, cacheKey).Bytes()
 		if cacheErr == nil {
 			var source Source
@@ -353,31 +371,30 @@ func (s *Service) Resolve(
 			}
 		}
 	}
-	source, err := s.resolveDouyin(ctx, room)
+	source, probeErr := s.resolveDouyin(ctx, room)
+	if ctx.Err() != nil {
+		return Source{}, ctx.Err()
+	}
+	applied, err := s.recordProbe(ctx, room, source, probeErr)
 	if err != nil {
-		_, _ = s.db.ExecContext(ctx, `
-			UPDATE douyin_room_profiles
-			SET last_resolve_status=2,last_resolve_error=?,last_resolved_at=CURRENT_TIMESTAMP(3)
-			WHERE live_room_id=?`,
-			truncate(err.Error(), 500), room.ID,
-		)
 		return Source{}, err
 	}
-	payload, _ := json.Marshal(source)
-	if s.redis != nil {
+	if !applied {
+		current, err := s.Room(ctx, liveUserID, room.RoomNo)
+		if err != nil {
+			return Source{}, err
+		}
+		if sourceCacheKey(current) != cacheKey || current.resolveStatus != 1 {
+			return Source{}, ErrSourceUnavailable
+		}
+	}
+	if probeErr != nil {
+		return Source{}, probeErr
+	}
+	if applied && s.redis != nil {
+		payload, _ := json.Marshal(source)
 		_ = s.redis.Set(ctx, cacheKey, payload, 30*time.Second).Err()
 	}
-	_, _ = s.db.ExecContext(ctx, `
-		UPDATE live_rooms SET last_seen_at=CURRENT_TIMESTAMP(3) WHERE id=?`,
-		room.ID,
-	)
-	_, _ = s.db.ExecContext(ctx, `
-		UPDATE douyin_room_profiles
-		SET resolution=?,stream_format=?,last_resolve_status=1,last_resolve_error='',
-		    last_resolved_at=CURRENT_TIMESTAMP(3)
-		WHERE live_room_id=?`,
-		source.Resolution, source.Format, room.ID,
-	)
 	return source, nil
 }
 
@@ -397,12 +414,14 @@ func (s *Service) ProbeDouyin(ctx context.Context, providerRoomID string) (Sourc
 }
 
 func sourceCacheKey(room Room) string {
-	return "live:v2:douyin:source:" + strconv.FormatInt(room.ID, 10) + ":" + room.ProviderRoomID
+	return "live:v2:douyin:source:" + strconv.FormatInt(room.ID, 10) + ":" + room.ProviderRoomID + ":" + strconv.FormatInt(room.verifiedAt.Time.UnixMilli(), 10)
 }
 
 func (s *Service) resolveDouyin(ctx context.Context, room Room) (Source, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	page, err := url.Parse(strings.TrimSpace(room.ProviderPage))
-	if err != nil || page.Scheme != "https" || !isDouyinHost(page.Hostname()) {
+	if err != nil || !secureStreamURL(page) || !isDouyinHost(page.Hostname()) {
 		return Source{}, ErrSourceUnavailable
 	}
 	page.Path = "/" + room.ProviderRoomID
@@ -417,7 +436,7 @@ func (s *Service) resolveDouyin(ctx context.Context, room Room) (Source, error) 
 	request.Header.Set("Accept", "text/html,application/xhtml+xml")
 	response, err := s.client.Do(request)
 	if err != nil {
-		return Source{}, fmt.Errorf("%w: %v", ErrSourceUnavailable, err)
+		return Source{}, fmt.Errorf("%w: provider page could not be read", ErrSourceUnavailable)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -425,56 +444,36 @@ func (s *Service) resolveDouyin(ctx context.Context, room Room) (Source, error) 
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 12<<20))
 	if err != nil {
-		return Source{}, fmt.Errorf("%w: %v", ErrSourceUnavailable, err)
+		return Source{}, fmt.Errorf("%w: provider page could not be read", ErrSourceUnavailable)
 	}
 	candidates := extractStreamCandidates(string(body))
 	if len(candidates) == 0 {
 		return Source{}, ErrSourceUnavailable
 	}
-	selected := selectStream(candidates, 720, "hls")
-	if selected.URL == "" {
-		return Source{}, ErrSourceUnavailable
+	attempts := 0
+	for _, selected := range rankedStreams(candidates, 720, "hls") {
+		mediaURL, err := url.Parse(selected.URL)
+		if err != nil || selected.Format != "hls" || !secureStreamURL(mediaURL) || !isDouyinMediaHost(mediaURL.Hostname()) {
+			continue
+		}
+		if err = s.probePlaylist(ctx, mediaURL, 0); err == nil {
+			return Source{
+				URL: selected.URL, Format: selected.Format, Height: selected.Height,
+				Resolution: resolution(selected.Height), Provider: "douyin",
+				RoomID: room.ProviderRoomID, RoomPage: page.String(), CacheSeconds: 30, Delivery: "direct",
+			}, nil
+		}
+		attempts++
+		if attempts >= 3 || ctx.Err() != nil {
+			break
+		}
 	}
-	if err = s.validateHLS(ctx, selected.URL); err != nil {
-		return Source{}, fmt.Errorf("%w: stream manifest unavailable", ErrSourceUnavailable)
-	}
-	return Source{
-		URL: selected.URL, Format: selected.Format, Height: selected.Height,
-		Resolution: resolution(selected.Height), Provider: "douyin",
-		RoomID: room.ProviderRoomID, RoomPage: page.String(),
-		CacheSeconds: 30, Delivery: "direct",
-	}, nil
-}
-
-func (s *Service) validateHLS(ctx context.Context, rawURL string) error {
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Scheme != "https" || !isDouyinMediaHost(parsed.Hostname()) {
-		return ErrSourceUnavailable
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
-	request.Header.Set("Referer", "https://live.douyin.com/")
-	request.Header.Set("Accept", "application/vnd.apple.mpegurl,application/x-mpegURL,*/*")
-	response, err := s.client.Do(request)
-	if err != nil {
-		return ErrSourceUnavailable
-	}
-	defer response.Body.Close()
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return ErrSourceUnavailable
-	}
-	manifest, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
-	if err != nil || len(manifest) > 1<<20 || !isHLSManifest(manifest) {
-		return ErrSourceUnavailable
-	}
-	return nil
+	return Source{}, fmt.Errorf("%w: no playable live stream", ErrSourceUnavailable)
 }
 
 func isHLSManifest(value []byte) bool {
-	return strings.HasPrefix(strings.TrimSpace(string(value)), "#EXTM3U")
+	line, _, _ := strings.Cut(strings.TrimSpace(string(value)), "\n")
+	return strings.TrimSpace(line) == "#EXTM3U"
 }
 
 type streamCandidate struct {
@@ -524,10 +523,7 @@ func extractStreamCandidates(body string) []streamCandidate {
 	return result
 }
 
-func selectStream(candidates []streamCandidate, maxHeight int, preferredFormat string) streamCandidate {
-	if len(candidates) == 0 {
-		return streamCandidate{}
-	}
+func rankedStreams(candidates []streamCandidate, maxHeight int, preferredFormat string) []streamCandidate {
 	sort.SliceStable(candidates, func(left, right int) bool {
 		leftScore := streamScore(candidates[left], maxHeight, preferredFormat)
 		rightScore := streamScore(candidates[right], maxHeight, preferredFormat)
@@ -538,7 +534,7 @@ func selectStream(candidates []streamCandidate, maxHeight int, preferredFormat s
 		}
 		return candidates[left].Index < candidates[right].Index
 	})
-	return candidates[0]
+	return candidates
 }
 
 func streamScore(candidate streamCandidate, maxHeight int, preferredFormat string) [4]int {
@@ -648,14 +644,7 @@ func scanRoom(row interface{ Scan(...any) error }) (Room, error) {
 	err := row.Scan(
 		&room.ID, &room.RoomNo, &room.HostUserID, &room.Title,
 		&room.ProviderRoomID, &room.ProviderPage, &room.Status,
-		&room.Nickname, &room.AvatarURL, &room.CoverURL,
+		&room.Nickname, &room.AvatarURL, &room.CoverURL, &room.updatedAt, &room.profileUpdatedAt, &room.verifiedAt, &room.resolveStatus,
 	)
 	return room, err
-}
-
-func truncate(value string, length int) string {
-	if len(value) <= length {
-		return value
-	}
-	return value[:length]
 }

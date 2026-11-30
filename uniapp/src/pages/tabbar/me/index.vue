@@ -41,7 +41,7 @@
               <text class="sex-badge" :class="{ male: sexLabel === '♂' }">{{ sexLabel }}</text>
               <ProfileBadges :profile="user" />
             </view>
-            <text class="id-line">ID:889745{{ user?.liang_name || user?.id || user?.uid || session.uid }}</text>
+            <text class="id-line">ID:{{ displayUserId(user?.liang_name || user?.id || user?.uid || session.uid) }}</text>
           </view>
           <text class="profile-arrow">›</text>
         </view>
@@ -119,7 +119,7 @@ import { onPullDownRefresh, onShow } from "@dcloudio/uni-app";
 import { getBaseInfo, getLikeVideos } from "@/api/services";
 import type { UserMenuItem, UserProfile } from "@/types/api";
 import { clearSession, getSession, isLoggedIn } from "@/utils/session";
-import { displayCount } from "@/utils/format";
+import { displayCount, displayUserId } from "@/utils/format";
 import { absolutizeUrl, firstText } from "@/utils/url";
 import ProfileBadges from "@/components/ProfileBadges.vue";
 import { useI18n } from "@/i18n";

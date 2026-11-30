@@ -31,7 +31,7 @@ func TestExtractAndSelectDouyinStreams(t *testing.T) {
 		{"sd":"https:\/\/pull.example.test\/room_480p.m3u8?token=a",
 		 "hd":"https:\/\/pull.example.test\/room_720p.m3u8?token=b",
 		 "flv":"https:\/\/pull.example.test\/room_1080p.flv?token=c"}`)
-	selected := selectStream(streams, 720, "hls")
+	selected := rankedStreams(streams, 720, "hls")[0]
 	if selected.Format != "hls" || selected.Height != 720 {
 		t.Fatalf("unexpected selected source: %#v", selected)
 	}

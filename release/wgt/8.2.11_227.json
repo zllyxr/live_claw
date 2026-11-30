@@ -1,0 +1,8 @@
+{
+  "note": "直播源连续拉流失败后自动下线，统一个人主页 ID 显示。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9104034,
+  "sha256": "1fa3ba19513ab1de3725a33297ac741358e617023467442b1a0f62cf7709a258"
+}

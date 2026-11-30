@@ -1,5 +1,9 @@
 import { t } from "@/i18n";
 
+export function displayUserId(id?: string | number) {
+  return id && String(id) !== "-9999" ? `889745${id}` : "—";
+}
+
 export function displayCount(value: unknown) {
   const num = Number(value || 0);
   if (!Number.isFinite(num)) {
