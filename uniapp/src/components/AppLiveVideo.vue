@@ -141,6 +141,31 @@ export default {
     update(state, _oldState, ownerInstance, viewInstance) {
       this.ownerInstance = ownerInstance || this.ownerInstance;
       this.viewInstance = viewInstance || this.viewInstance;
+      if (this.playerFrame && (!state || !state.providerPlayer || !state.src)) {
+        this.playerFrame.remove();
+        this.playerFrame = undefined;
+      }
+      if (state && state.providerPlayer && state.src) {
+        const url = new URL(state.src);
+        if (url.origin !== "https://creative.rmhfrtnd.com" || url.pathname !== "/widgets/Player") return;
+        const host = this.viewInstance && this.viewInstance.$el || document.getElementById("appLiveVideoHost");
+        if (!host) return;
+        if (!this.playerFrame) {
+          this.cleanup();
+          this.ownerInstance = ownerInstance;
+          this.viewInstance = viewInstance;
+          const frame = document.createElement("iframe");
+          frame.title = "Stripchat";
+          frame.allow = "autoplay; fullscreen";
+          frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+          frame.style.cssText = "width:100%;height:100%;border:0;";
+          while (host.firstChild) host.removeChild(host.firstChild);
+          host.appendChild(frame);
+          this.playerFrame = frame;
+        }
+        if (this.playerFrame.src !== url.href) this.playerFrame.src = url.href;
+        return;
+      }
       if (!state || !state.src) {
         this.destroyHls();
         this.currentSource = "";
@@ -168,6 +193,8 @@ export default {
       }
     },
     cleanup() {
+      if (this.playerFrame) this.playerFrame.remove();
+      this.playerFrame = undefined;
       this.destroyHls();
       if (this.video) {
         this.video.pause();

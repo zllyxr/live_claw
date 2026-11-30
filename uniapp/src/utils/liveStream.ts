@@ -39,3 +39,14 @@ export async function resolveLiveStream(raw: unknown): Promise<ResolvedLiveStrea
   }
   return { src: "", reason: t("core.directStreamNotReady") };
 }
+
+export function isStripchatPlayer(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.origin === "https://creative.rmhfrtnd.com" && url.pathname === "/widgets/Player" &&
+      !url.username && !url.password && url.searchParams.get("strict") === "1" &&
+      /^[a-z0-9_-]{3,128}$/i.test(url.searchParams.get("modelName") || "");
+  } catch {
+    return false;
+  }
+}

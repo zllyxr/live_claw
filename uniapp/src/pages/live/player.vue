@@ -10,8 +10,13 @@
     />
     <!-- #endif -->
     <!-- #ifndef APP-PLUS -->
+    <!-- #ifdef H5 -->
+    <iframe v-if="providerPlayer" class="live-video provider-player" :src="playSrc"
+      title="Stripchat" allow="autoplay; fullscreen" sandbox="allow-scripts allow-same-origin"
+      referrerpolicy="strict-origin-when-cross-origin" @error="onLiveVideoError" />
+    <!-- #endif -->
     <video
-      v-if="playSrc"
+      v-if="playSrc && !providerPlayer"
       id="liveVideo"
       class="live-video"
       :src="playSrc"
@@ -72,7 +77,7 @@
 
       <view class="room-tools">
         <view class="user-count" @tap="openPanel('users')">{{ onlineCount }}</view>
-        <button class="sound-chip" :class="{ muted: isMuted }" @tap="toggleSound">{{ isMuted ? t("live.muted") : t("live.sound") }}</button>
+        <button v-if="!providerPlayer" class="sound-chip" :class="{ muted: isMuted }" @tap="toggleSound">{{ isMuted ? t("live.muted") : t("live.sound") }}</button>
         <image class="close-icon" src="/static/live/icon_live_close.png" mode="aspectFit" @tap="leaveRoom" />
       </view>
     </view>
@@ -547,7 +552,7 @@ import {
 import type { LiveGift, LiveGiftBundle, LotteryGame, LotteryHome, SportsHome, SportsMatch, UserProfile } from "@/types/api";
 import { getSession, isLoggedIn, requireLogin } from "@/utils/session";
 import { displayUrl, staticAsset } from "@/utils/url";
-import { deepDecode, isPlayableLiveUrl, resolveLiveStream } from "@/utils/liveStream";
+import { deepDecode, isPlayableLiveUrl, isStripchatPlayer, resolveLiveStream } from "@/utils/liveStream";
 import {
   LiveSocketClient,
   type LiveConnectionState,
@@ -565,6 +570,7 @@ type LiveGameView = "home" | "lotteryBet" | "sportsBet" | "lotteryRecords" | "sp
 
 const src = ref("");
 const playSrc = ref("");
+const providerPlayer = computed(() => isStripchatPlayer(playSrc.value));
 const resolvingStream = ref(false);
 const streamError = ref("");
 const cover = ref("");
@@ -643,6 +649,7 @@ let giftRequestSerial = 0;
 
 const appVideoState = computed(() => ({
   src: playSrc.value,
+  providerPlayer: providerPlayer.value,
   poster: cover.value,
   muted: isMuted.value
 }));
@@ -1327,6 +1334,12 @@ async function resolveRoomStream(nextSource: unknown = src.value, forceRefresh =
     let mediaSource = sourcePage;
     if (!isPlayableLiveUrl(mediaSource) && liveUid.value && stream.value) {
       const direct = await resolveLiveSource(liveUid.value, stream.value, forceRefresh);
+      // The provider hosts the player and media on its own origins.
+      if (direct?.provider === "stripchat" && direct.format === "stripchat-player" &&
+          direct.delivery === "direct" && isStripchatPlayer(direct.url || "")) {
+        if (current()) playSrc.value = direct.url!;
+        return;
+      }
       mediaSource = deepDecode(direct?.url || "");
       if (!mediaSource || direct?.delivery !== "direct") {
         throw new Error(t("live.noStreamUrl"));
@@ -2159,6 +2172,8 @@ onUnmounted(() => {
   color: #fff;
   background: #070709;
 }
+
+.provider-player { border: 0; }
 
 .live-video,
 .live-fallback {

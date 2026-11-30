@@ -1291,7 +1291,7 @@
         return providerPage ? '<a href="' + esc(providerPage) +
           '" target="_blank" rel="noopener noreferrer">' + esc(label) + "</a>" : esc(label);
       } },
-      { label: "解析", render: (row) => row.provider === "stripchat" && !row.verify_status ? "待提供直拉地址" : statusTag(row.last_resolve_status, {
+      { label: "解析", render: (row) => row.provider === "stripchat" && !row.verify_status ? "待探测" : statusTag(row.last_resolve_status, {
         0: ["未解析", ""], 1: ["正常", "ok"], 2: ["失败", "bad"]
       }) },
       { label: "状态", render: (row) => statusTag(row.status, {
@@ -2399,11 +2399,11 @@
       'autocomplete="off" value="' + esc(editing ? (provider === "stripchat" ? room.provider_page.split("/").pop() : room.provider_room_id) : "") +
       '" placeholder="填写房间标识"></label>' +
       '<label class="live-room-field" ' + (provider === "stripchat" ? "" : 'style="display:none"') +
-      '><span>HLS 直拉地址</span><input id="' + hlsInputID +
+      '><span>自有 HLS 地址（可选）</span><input id="' + hlsInputID +
       '" type="url" autocomplete="off" placeholder="https://…/master.m3u8"></label>' + editFields +
       '<span class="inline-note live-create-note">' + (editing ?
-        (provider === "stripchat" ? "填写 HLS 直拉地址后可设为在线，留空保留已保存的地址。" : "更换主播、房间 ID 或设为在线时会先探测直播流，再保存资料。") :
-        "抖音填写房间号，其他来源填写主播用户名。Stripchat 可先保存测试房间，填写直拉地址后会探测上线。") + "</span>" +
+        (provider === "stripchat" ? "使用来源播放器的房间可直接设为在线。已有 HLS 地址留空保留。" : "更换主播、房间 ID 或设为在线时会先探测直播流，再保存资料。") :
+        "抖音填写房间号，其他来源填写主播用户名。Stripchat 按用户名探测公开直播，上线后由观众设备直接播放。") + "</span>" +
       "</div>";
 
     function hostAvatar(host) {
@@ -2546,6 +2546,7 @@
           };
           if (selectedProvider === "stripchat") {
             body.direct_hls_url = document.getElementById(hlsInputID).value.trim();
+            if (!editing) body.publish = true;
           }
           if (editing) {
             body.status = status;
@@ -2557,7 +2558,7 @@
             body
           });
           layer.close(index);
-          notify(editing ? "直播间已更新" : saved.status === 0 ? "测试房间已保存，可点击来源房间核对" : "直播间已通过流探测并上线");
+          notify(editing ? "直播间已更新" : saved.status === 0 ? "测试房间已保存，可点击来源房间核对" : "直播间已上线");
           const refreshed = await loadRoute();
           if (!refreshed) {
             notify("操作已成功，但列表刷新失败，请点击“刷新数据”重试", true);

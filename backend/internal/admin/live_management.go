@@ -213,6 +213,7 @@ func (h *Handler) listLiveHosts(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 	var request struct {
+		Publish        bool   `json:"publish"`
 		DirectHLS      string `json:"direct_hls_url"`
 		Provider       string `json:"provider"`
 		HostUserID     string `json:"host_user_id"`
@@ -258,7 +259,7 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 	var verifiedAt *time.Time
 	var verifierID int64
 	var source live.Source
-	if provider != live.Stripchat || directHLS != "" {
+	if provider != live.Stripchat || directHLS != "" || request.Publish {
 		source, err = h.probeRoom(r.Context(), provider, providerRoomID, directHLS)
 		if err != nil {
 			h.writeLiveProbeError(w, r, err)
@@ -422,11 +423,8 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 		if directHLS == "" && providerRoomID == beforeProviderRoomID {
 			directHLS = beforeDirectHLS
 		}
-		if directHLS == "" && (request.Status == 1 || beforeVerifyStatus == 1) {
-			httpx.Error(w, httpx.RequestID(r.Context()), 422, 422, "请填写该房间的 HLS 直拉地址")
-			return
-		}
-		needsProbe = directHLS != "" && (needsProbe || directHLS != beforeDirectHLS)
+		needsProbe = request.Status == 1 || directHLS != "" && (needsProbe || directHLS != beforeDirectHLS) ||
+			beforeVerifyStatus == 1 && providerRoomID != beforeProviderRoomID
 	} else if directHLS != "" {
 		httpx.Error(w, httpx.RequestID(r.Context()), 400, 400, "该来源不接受直拉地址")
 		return
