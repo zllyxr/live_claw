@@ -96,3 +96,22 @@ func TestStripchatRoomKeepsDisplayCaseAndDeduplicatesUsernames(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderRoomLinks(t *testing.T) {
+	for _, tc := range []struct{ provider, input, id string }{
+		{live.Douyin, "https://live.douyin.com/12345?from=web", "12345"},
+		{live.Douyin, "https://www.douyin.com/live/12345/", "12345"},
+		{live.XVLive, "https://www.xvlivecams.com/Example_Star/?source=home", "example_star"},
+		{live.XVLive, "Example_Star", "example_star"},
+		{live.XVLive, "https://xvlivecams.com.evil.example/Room", ""},
+		{live.XVLive, "https://www.xvlivecams.com/search/room", ""},
+		{live.XVLive, "https://www.xvlivecams.com:8080/room", ""},
+		{live.Douyin, "https://www.douyin.com/video/12345", ""},
+		{live.Douyin, "https://live.douyin.com:8000/12345", ""},
+	} {
+		_, id, err := normalizeProviderRoom(tc.provider, tc.input)
+		if id != tc.id || (err != nil) != (tc.id == "") {
+			t.Errorf("%s: got %q, %v", tc.input, id, err)
+		}
+	}
+}

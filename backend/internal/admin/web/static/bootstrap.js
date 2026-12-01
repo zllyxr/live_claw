@@ -4,7 +4,7 @@
 
   function loadApplication() {
     var script = document.createElement("script");
-    script.src = "/admin/static/app.js?v=20261201-account-types";
+    script.src = "/admin/static/app.js?v=20261201-live-room-links";
     script.async = false;
     document.body.appendChild(script);
   }
