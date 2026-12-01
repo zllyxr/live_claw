@@ -44,12 +44,13 @@ const (
 var roomIDPattern = regexp.MustCompile(`^[0-9]{5,128}$`)
 
 type options struct {
-	audienceAvatars bool
-	avatarsDir      string
-	target          int
-	roomID          string
-	title           string
-	category        string
+	audienceAvatars        bool
+	replaceAudienceAvatars bool
+	avatarsDir             string
+	target                 int
+	roomID                 string
+	title                  string
+	category               string
 }
 
 type avatar struct {
@@ -99,12 +100,14 @@ func main() {
 func parseOptions() options {
 	var opts options
 	flag.BoolVar(&opts.audienceAvatars, "audience-avatars", false, "import the avatar directory and assign photos to room audience accounts")
+	flag.BoolVar(&opts.replaceAudienceAvatars, "replace-audience-avatars", false, "replace room audience account photos with exactly the supplied directory")
 	flag.StringVar(&opts.avatarsDir, "avatars", "../女生", "directory containing female avatar images")
 	flag.IntVar(&opts.target, "target-users", defaultTargetUsers, "target number of virtual live users")
 	flag.StringVar(&opts.roomID, "room-id", "", "Douyin live room ID")
 	flag.StringVar(&opts.title, "title", "", "live room title")
 	flag.StringVar(&opts.category, "category", "聊天", "live room category")
 	flag.Parse()
+	opts.audienceAvatars = opts.audienceAvatars || opts.replaceAudienceAvatars
 	opts.avatarsDir = strings.TrimSpace(opts.avatarsDir)
 	opts.roomID = strings.TrimSpace(opts.roomID)
 	opts.title = strings.TrimSpace(opts.title)
@@ -157,7 +160,7 @@ func run(opts options, logger *slog.Logger) error {
 	}
 
 	if opts.audienceAvatars {
-		return importAudienceAvatars(ctx, db, objects, paths, logger)
+		return importAudienceAvatars(ctx, db, objects, paths, opts.replaceAudienceAvatars, logger)
 	}
 	passwordHash, err := inaccessiblePasswordHash()
 	if err != nil {

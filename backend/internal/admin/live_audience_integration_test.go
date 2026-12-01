@@ -168,7 +168,7 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 	ids := map[string]bool{}
 	for _, r := range []map[string]any{a, b} {
 		n := r["virtual_count"].(int)
-		if n < 90 || n > 110 || r["nums"] != strconv.Itoa(n+1) {
+		if n < 50 || n > 200 || r["nums"] != strconv.Itoa(n+1) {
 			t.Fatalf("bad audience counts %v", r["nums"])
 		}
 		for _, u := range r["userlist"].([]map[string]any)[1:] {
@@ -202,9 +202,20 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 		t.Fatalf("home rooms: %v", e)
 	} else {
 		for _, r := range dash {
-			if r.OnlineCount != r.VirtualCount+r.RealCount+1 || r.VirtualCount < 90 {
+			if r.OnlineCount != r.VirtualCount+r.RealCount+1 || r.VirtualCount < 50 || r.VirtualCount > 200 {
 				t.Fatal("dashboard count differs")
 			}
+		}
+	}
+	// Resizing an existing broadcast keeps its real viewer's presence intact.
+	for _, target := range []int{200, 50} {
+		exec("UPDATE live_audience_sessions SET target=? WHERE room_id=?", target, first)
+		if err := liveaudience.Reconcile(ctx, runtime); err != nil {
+			t.Fatal(err)
+		}
+		got := roster(host, "qa_first")
+		if got["virtual_count"] != target || got["real_count"] != 1 {
+			t.Fatalf("resized audience: virtual=%v real=%v", got["virtual_count"], got["real_count"])
 		}
 	}
 	exec("UPDATE live_viewer_presence SET seen_at=NOW()-INTERVAL 3 MINUTE WHERE user_id=?", viewer)
@@ -249,7 +260,7 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if count("SELECT COUNT(*) FROM live_audience_pool WHERE room_id IS NOT NULL") < 180 {
+	if count("SELECT COUNT(*) FROM live_audience_pool WHERE room_id IS NOT NULL") != count("SELECT SUM(target) FROM live_audience_sessions") {
 		t.Fatal("concurrent rooms underfilled")
 	}
 	if reflect.DeepEqual(b["userlist"], roster(host2, "qa_second")["userlist"]) && reflect.DeepEqual(a["userlist"], roster(host, "qa_first")["userlist"]) {

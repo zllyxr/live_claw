@@ -11,6 +11,11 @@ import (
 
 const PoolSize = 10000
 
+const (
+	minViewers = 50
+	maxViewers = 200
+)
+
 // The player refreshes the roster every 30 seconds.
 const Recent = "seen_at > CURRENT_TIMESTAMP(3) - INTERVAL 100 SECOND"
 
@@ -26,15 +31,20 @@ func SyncRoom(ctx context.Context, tx *sql.Tx, id int64, online bool) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO live_audience_sessions(room_id,target) VALUES(?,?)
- ON DUPLICATE KEY UPDATE target=live_audience_sessions.target`, id, 90+rand.IntN(21)); err != nil {
+ ON DUPLICATE KEY UPDATE target=live_audience_sessions.target`, id, minViewers+rand.IntN(maxViewers-minViewers+1)); err != nil {
 		return err
 	}
 	var needed int
-	if err := tx.QueryRowContext(ctx, `SELECT target-(SELECT COUNT(*) FROM live_audience_pool WHERE room_id=?)
+	if err := tx.QueryRowContext(ctx, `SELECT CAST(target AS SIGNED)-(SELECT COUNT(*) FROM live_audience_pool WHERE room_id=?)
  FROM live_audience_sessions WHERE room_id=?`, id, id).Scan(&needed); err != nil {
 		return err
 	}
-	if needed <= 0 {
+	if needed < 0 {
+		_, err := tx.ExecContext(ctx, `UPDATE live_audience_pool SET room_id=NULL
+ WHERE room_id=? ORDER BY seat DESC LIMIT ?`, id, -needed)
+		return err
+	}
+	if needed == 0 {
 		return nil
 	}
 	// Seats are shuffled when seeded. Scan from a random point and wrap at the end.
@@ -79,6 +89,7 @@ func SyncRoom(ctx context.Context, tx *sql.Tx, id int64, online bool) error {
 func Reconcile(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, `SELECT r.id FROM live_rooms r LEFT JOIN live_audience_sessions s ON s.room_id=r.id
  WHERE (r.status<>1 AND s.room_id IS NOT NULL) OR (r.status=1 AND (s.room_id IS NULL OR
+ (SELECT COUNT(*) FROM live_audience_pool p WHERE p.room_id=r.id)>s.target OR
  (EXISTS(SELECT 1 FROM live_audience_pool WHERE room_id IS NULL) AND
  (SELECT COUNT(*) FROM live_audience_pool p WHERE p.room_id=r.id)<s.target))) ORDER BY r.id`)
 	if err != nil {
