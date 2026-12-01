@@ -21,6 +21,7 @@
     tables: {},
     tablePreferences: {},
     userAccountType: "",
+    botPhraseStatus: "",
     routeLoadSerial: 0
   };
 
@@ -33,6 +34,7 @@
     wallet: ["资金管理", "资金审核与流水", "充值、提现、调账及逐场游戏输赢"],
     payments: ["支付管理", "支付通道与充值", "BEpusdt、银行卡收款、充值商品与订单审核"],
     games: ["游戏管理", "游戏与捕鱼场", "固定 300 桌、每桌 4 座，倍率 1 / 5 / 10"],
+    "live-bot": ["直播机器人", "直播机器人", "设置所有直播间的发言间隔，维护可发送的话术。"],
     gifts: ["礼物管理", "直播礼物", "管理直播间的礼物图标、送礼特效和星币价格"],
     live: ["直播管理", "直播间", "查看直播来源、拉流状态和上下架记录"],
     lottery: ["彩票管理", "彩种、玩法与期号", "开奖先封盘，所有变更写入审计日志"],
@@ -1241,6 +1243,37 @@
     });
   }
 
+  const liveBotAPI = "/admin/api/live/bot";
+
+  async function liveBotView(loadContext) {
+    const path = liveBotAPI + "/phrases";
+    const params = { enabled: state.botPhraseStatus };
+    const [settings, data] = await Promise.all([
+      api(liveBotAPI + "/settings"), remoteTableData("botPhrases", path, params)
+    ]);
+    if (!isCurrentRouteLoad(loadContext)) return;
+    state.cache.botSettings = settings;
+    state.cache.botPhrases = data.items;
+    const canEdit = has("live.write");
+    const filter = '<label class="table-page-size"><span>状态</span><select data-bot-phrase-status>' +
+      [["", "全部"], ["1", "启用"], ["0", "停用"]].map(([value, label]) =>
+        '<option value="' + value + '"' + (value === state.botPhraseStatus ? " selected" : "") + '>' + label + '</option>'
+      ).join("") + '</select></label>';
+    const rows = table([
+      { label: "话术内容", key: "body", className: "wrap" },
+      { label: "状态", render: row => statusTag(Number(row.enabled), { 1: ["启用", "ok"], 0: ["停用", ""] }) },
+      { label: "操作", render: row => canEdit ? button("编辑", "bot-phrase-edit", row.id) : "—" }
+    ], data.items, {
+      key: "botPhrases", page: data.page, pageSize: data.page_size, total: data.total, hasMore: data.has_more,
+      remote: { path, params, cacheName: "botPhrases" },
+      toolbar: filter + (canEdit ? button("新增话术", "bot-phrase-create", "") : "")
+    });
+    content.innerHTML = panel("全局发言间隔", "适用于所有在线直播间，按每个观看账号单独计时。",
+      '<div class="table-toolbar"><strong>每个账号每 ' + esc(settings.interval_minutes) + ' 分钟发 1 条</strong> ' +
+      (canEdit ? button("调整间隔", "bot-settings-edit", "") : "") + '</div>') +
+      panel("话术模板", "可按内容搜索。停用的话术会退出发送列表。", rows);
+  }
+
   async function giftsView(loadContext) {
     const path = "/admin/api/live/gifts";
     const data = await remoteTableData("gifts", path);
@@ -2040,7 +2073,7 @@
 
   const loaders = {
     "agent-teams": agentTeams,
-    dashboard, users, levels: rechargeLevelsView, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView, gifts: giftsView,
+    dashboard, users, levels: rechargeLevelsView, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView, "live-bot": liveBotView, gifts: giftsView,
     lottery: lotteryView, sports: sportsView, bets: betsView,
     im: imView, app: appView, rbac: rbacView, system: systemView
   };
@@ -3562,6 +3595,30 @@
         }
       }));
     }
+    if (action === "bot-settings-edit") {
+      const row = state.cache.botSettings;
+      return openForm("调整全局发言间隔", [
+        { name: "minutes", label: "每个账号的发言间隔（分钟）", type: "number", required: true,
+          min: 1, max: 1440, step: 1, value: row.interval_minutes, help: "例如填 2，每个账号每 2 分钟发一条。" }
+      ], values => {
+        const minutes = Number(values.minutes);
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error("请输入 1 至 1440 的整数分钟");
+        return api(liveBotAPI + "/settings", {method: "POST", body: {interval_minutes: minutes, version: row.version}});
+      });
+    }
+    if (action === "bot-phrase-create" || action === "bot-phrase-edit") {
+      const row = action === "bot-phrase-edit" ? cached("botPhrases", id) : null;
+      return openForm(row ? "编辑话术" : "新增话术", [
+        { name: "body", label: "话术内容", type: "textarea", value: row?.body, wide: true, required: true, help: "最多 120 个字" },
+        { name: "enabled", label: "状态", value: row?.enabled === false ? "0" : "1", options: [[1, "启用"], [0, "停用"]] }
+      ], values => {
+        const body = values.body.trim();
+        if (!body || Array.from(body).length > 120) throw new Error("请输入 1 至 120 个字的话术");
+        return api(liveBotAPI + "/phrases" + (row ? "/" + encodeURIComponent(row.id) : ""), {
+          method: "POST", body: {body, enabled: values.enabled === "1", version: row?.version || 0}
+        });
+      });
+    }
     if (action === "gift-create") return openGiftForm(null);
     if (action === "gift-edit") return openGiftForm(cached("gifts", id));
     if (action === "live-audience-generate") {
@@ -4541,6 +4598,13 @@
   });
 
   document.addEventListener("change", function (event) {
+    if (event.target.matches("[data-bot-phrase-status]")) {
+      state.botPhraseStatus = event.target.value;
+      const key = tablePreferenceKey("botPhrases");
+      state.tablePreferences[key] = Object.assign({}, state.tablePreferences[key], {page: 1});
+      void loadRoute();
+      return;
+    }
     if (event.target.matches("[data-user-account-type]")) {
       state.userAccountType = event.target.value;
       const key = tablePreferenceKey("users");

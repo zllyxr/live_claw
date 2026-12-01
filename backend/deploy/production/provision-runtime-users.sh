@@ -139,6 +139,7 @@ GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`live_rooms\` TO 'claw_im'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`live_audience_pool\` TO 'claw_im'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`live_moderation_actions\` TO 'claw_im'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`live_bot_phrases\` TO 'claw_im'@'%';
+GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`live_bot_settings\` TO 'claw_im'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`user_sessions\` TO 'claw_im'@'%';
 GRANT SELECT ON \`${MYSQL_DATABASE}\`.\`media_assets\` TO 'claw_im'@'%';
 GRANT SELECT, INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`im_conversations\` TO 'claw_im'@'%';

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +172,54 @@ func TestLiveBotRoomDelivery(t *testing.T) {
 	}
 	if markers("106") != 201 {
 		t.Fatalf("full minute had %d senders, want 200 in the second room and one in the first", markers("106"))
+	}
+	// Existing accounts keep their individual slot when a longer or shorter interval is saved.
+	// Use the actual Redis publication markers, across both rooms and fresh worker instances.
+	for _, phase := range []struct {
+		minute, minutes int64
+		want            bool
+	}{
+		{107, 2, false}, {108, 2, true}, {109, 2, false},
+		{110, 3, false}, {111, 3, true}, {112, 3, false}, {113, 3, false}, {114, 3, true},
+		{115, 1, true},
+	} {
+		exec("UPDATE live_bot_settings SET interval_minutes=? WHERE id=1", phase.minutes)
+		tick(b, phase.minute, 59, 0)
+		tick(New(runtime, cache), phase.minute, 59, 0)
+		key := "livebot:sent:" + strconv.FormatInt(phase.minute, 10)
+		got := cache.HKeys(ctx, key).Val()
+		if phase.want {
+			reference := cache.HKeys(ctx, "livebot:sent:106").Val()
+			slices.Sort(got)
+			slices.Sort(reference)
+			if len(reference) != 201 || !slices.Equal(got, reference) {
+				t.Fatalf("minute %d: wrong per-account recipients, got %d", phase.minute, len(got))
+			}
+		} else if len(got) != 0 {
+			t.Fatalf("minute %d: early dispatch to %d accounts", phase.minute, len(got))
+		}
+	}
+	// A newly assigned account starts in its seat's phase, then repeats at the same second.
+	exec("UPDATE live_bot_settings SET interval_minutes=3 WHERE id=1")
+	exec("UPDATE live_audience_pool SET room_id=2 WHERE user_id=6")
+	for minute := int64(116); minute <= 120; minute++ {
+		for second := int64(0); second < 60; second++ {
+			tick(b, minute, second, second)
+			sent, err := cache.HExists(ctx, "livebot:sent:"+strconv.FormatInt(minute, 10), "6").Result()
+			if err != nil || sent != (minute%3 == 0 && second >= 4) {
+				t.Fatalf("first dispatch phase at %d:%d, sent %v, error %v", minute, second, sent, err)
+			}
+		}
+	}
+	// A stall can publish a slot late. Measure cooldown from that actual send.
+	tick(b, 123, 45, 0)
+	tick(b, 126, 4, 4)
+	if cache.HExists(ctx, "livebot:sent:126", "6").Val() {
+		t.Fatal("sent early after a delayed tick")
+	}
+	tick(b, 126, 45, 45)
+	if !cache.HExists(ctx, "livebot:sent:126", "6").Val() {
+		t.Fatal("late slot missed its next deadline")
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	if _, _, err := conn.ReadMessage(); err == nil {
