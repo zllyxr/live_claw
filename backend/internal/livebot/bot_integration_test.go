@@ -173,52 +173,90 @@ func TestLiveBotRoomDelivery(t *testing.T) {
 	if markers("106") != 201 {
 		t.Fatalf("full minute had %d senders, want 200 in the second room and one in the first", markers("106"))
 	}
-	// Existing accounts keep their individual slot when a longer or shorter interval is saved.
-	// Use the actual Redis publication markers, across both rooms and fresh worker instances.
-	for _, phase := range []struct {
-		minute, minutes int64
-		want            bool
-	}{
-		{107, 2, false}, {108, 2, true}, {109, 2, false},
-		{110, 3, false}, {111, 3, true}, {112, 3, false}, {113, 3, false}, {114, 3, true},
-		{115, 1, true},
-	} {
-		exec("UPDATE live_bot_settings SET interval_minutes=? WHERE id=1", phase.minutes)
-		tick(b, phase.minute, 59, 0)
-		tick(New(runtime, cache), phase.minute, 59, 0)
-		key := "livebot:sent:" + strconv.FormatInt(phase.minute, 10)
-		got := cache.HKeys(ctx, key).Val()
-		if phase.want {
-			reference := cache.HKeys(ctx, "livebot:sent:106").Val()
-			slices.Sort(got)
-			slices.Sort(reference)
-			if len(reference) != 201 || !slices.Equal(got, reference) {
-				t.Fatalf("minute %d: wrong per-account recipients, got %d", phase.minute, len(got))
-			}
-		} else if len(got) != 0 {
-			t.Fatalf("minute %d: early dispatch to %d accounts", phase.minute, len(got))
+	// Two differently sized rooms, with an existing cooldown from the old speed.
+	// Include a mute/kick gap in the smaller room. Its other accounts must keep talking.
+	exec("UPDATE live_audience_pool SET room_id=1 WHERE user_id BETWEEN 101 AND 150")
+	var keys []string
+	for uid := 101; uid <= 300; uid++ {
+		keys = append(keys, "livebot:last:"+strconv.Itoa(uid))
+	}
+	keys = append(keys, "livebot:last:2")
+	// Existing installations recorded actual timestamps only.
+	for _, key := range keys {
+		if err := cache.Del(ctx, strings.Replace(key, "livebot:last:", "livebot:scheduled:", 1)).Err(); err != nil {
+			t.Fatal(err)
 		}
 	}
-	// A newly assigned account starts in its seat's phase, then repeats at the same second.
+	snapshot := func() []int64 {
+		t.Helper()
+		values, err := cache.MGet(ctx, keys...).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stamps := make([]int64, len(values))
+		for i, value := range values {
+			stamp, err := strconv.ParseInt(value.(string), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stamps[i] = stamp
+		}
+		return stamps
+	}
+	// Each stage starts at a cycle boundary. Allow one cycle for a speed or roster
+	// change to rephase, then observe two complete cycles including the minute boundaries.
+	for _, stage := range []struct{ startMinute, minutes int64 }{{108, 2}, {114, 3}, {123, 1}} {
+		period := stage.minutes * 60
+		exec("UPDATE live_bot_settings SET interval_minutes=? WHERE id=1", stage.minutes)
+		var previous []int64
+		for cycle := int64(0); cycle < 3; cycle++ {
+			start := stage.startMinute*60 + cycle*period
+			for sec := start; sec < start+period; sec++ {
+				tick(b, sec/60, sec%60, sec%60)
+			}
+			current := snapshot()
+			if cycle > 0 {
+				var rooms [2][]int64
+				for i, stamp := range current {
+					if stamp < start || stamp >= start+period {
+						t.Fatalf("missing sender index %d for %d min", i, stage.minutes)
+					}
+					if cycle == 2 && stamp-previous[i] != period {
+						t.Fatalf("incorrect individual gap %d", stamp-previous[i])
+					}
+					room := 0
+					if i >= 50 && i < 200 {
+						room = 1
+					}
+					rooms[room] = append(rooms[room], stamp-start)
+				}
+				for room, offsets := range rooms {
+					slices.Sort(offsets)
+					maxGap := period + offsets[0] - offsets[len(offsets)-1]
+					for i := 1; i < len(offsets); i++ {
+						maxGap = max(maxGap, offsets[i]-offsets[i-1])
+					}
+					if maxGap > 2*((period+int64(len(offsets))-1)/int64(len(offsets))) {
+						t.Fatalf("room %d at %d minutes had a %d-second gap", room, stage.minutes, maxGap)
+					}
+				}
+			}
+			previous = current
+			// Rolling restart leaves room phases and the per-account deduplication intact.
+			b = New(runtime, cache)
+		}
+	}
+	// A new account with the first seat in room 2 gets phase zero. A delayed
+	// publication should keep the actual minimum interval and retry its due slot.
 	exec("UPDATE live_bot_settings SET interval_minutes=3 WHERE id=1")
 	exec("UPDATE live_audience_pool SET room_id=2 WHERE user_id=6")
-	for minute := int64(116); minute <= 120; minute++ {
-		for second := int64(0); second < 60; second++ {
-			tick(b, minute, second, second)
-			sent, err := cache.HExists(ctx, "livebot:sent:"+strconv.FormatInt(minute, 10), "6").Result()
-			if err != nil || sent != (minute%3 == 0 && second >= 4) {
-				t.Fatalf("first dispatch phase at %d:%d, sent %v, error %v", minute, second, sent, err)
-			}
-		}
-	}
-	// A stall can publish a slot late. Measure cooldown from that actual send.
-	tick(b, 123, 45, 0)
-	tick(b, 126, 4, 4)
-	if cache.HExists(ctx, "livebot:sent:126", "6").Val() {
+	tick(b, 126, 45, 0)
+	tick(b, 129, 0, 0)
+	if cache.HExists(ctx, "livebot:sent:129", "6").Val() {
 		t.Fatal("sent early after a delayed tick")
 	}
-	tick(b, 126, 45, 45)
-	if !cache.HExists(ctx, "livebot:sent:126", "6").Val() {
+	tick(b, 129, 45, 45)
+	if !cache.HExists(ctx, "livebot:sent:129", "6").Val() {
 		t.Fatal("late slot missed its next deadline")
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))

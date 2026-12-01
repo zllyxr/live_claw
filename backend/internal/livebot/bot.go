@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -22,15 +23,16 @@ local last = redis.call('GET',KEYS[3])
 if last then
   local wait = tonumber(last) + tonumber(ARGV[4]) - tonumber(ARGV[3])
   if wait > 0 then
-    if wait < 60 then return wait end
+    -- Retry a late send on this same schedule. After a speed/roster change
+    -- keep the new room phase instead of inheriting the old burst of sends.
+    if tonumber(redis.call('GET',KEYS[4])) == tonumber(ARGV[5]) - tonumber(ARGV[4]) then return wait end
     return 0
   end
-elseif ARGV[5] ~= '1' then
-  return 0
 end
 if redis.call('HSETNX',KEYS[1],ARGV[1],1)==0 then return 0 end
 redis.call('EXPIRE',KEYS[1],125)
 redis.call('SET',KEYS[3],ARGV[3],'EX',86460)
+redis.call('SET',KEYS[4],ARGV[5],'EX',86460)
 redis.call('PUBLISH',KEYS[2],ARGV[2])
 return 0`
 
@@ -40,13 +42,18 @@ type Bot struct {
 	phrases         []string
 	refreshAt       time.Time
 	intervalMinutes int64
-	retrySlots      map[int64]int64 // Unix second to a bitmask of seat slots delayed by a previous stall.
+	retries         map[int64]delayedSend // Only accounts whose previous publication arrived late.
 	decks           map[string][]int
 	minute          int64
 }
 
+type delayedSend struct {
+	room               string
+	scheduled, retryAt int64
+}
+
 func New(db *sql.DB, cache *redis.Client) *Bot {
-	return &Bot{db: db, cache: cache, retrySlots: make(map[int64]int64)}
+	return &Bot{db: db, cache: cache, retries: make(map[int64]delayedSend)}
 }
 
 func (b *Bot) Run(ctx context.Context, logger *slog.Logger) {
@@ -100,6 +107,9 @@ func (b *Bot) reload(ctx context.Context, now time.Time) error {
 		b.phrases = phrases
 		b.decks = nil
 	}
+	if b.intervalMinutes != interval {
+		clear(b.retries)
+	}
 	b.intervalMinutes = interval
 	b.refreshAt = now.Add(5 * time.Second)
 	return nil
@@ -129,62 +139,81 @@ func (b *Bot) tick(ctx context.Context, now time.Time, start int64) error {
 		b.decks = make(map[string][]int)
 		b.minute = minute
 	}
-	// A late publication can move an account's next due time past its regular
-	// slot. Recheck that slot at the actual deadline, with fresh room membership.
-	var retryMask int64
-	for due, slots := range b.retrySlots {
-		if due <= now.Unix() {
-			retryMask |= slots
+	period := b.intervalMinutes * 60
+	endSlot := now.Unix() % period
+	startSlot := endSlot - now.Unix()%60 + start
+	args := []any{period, startSlot, endSlot}
+	retryFilter := ""
+	for uid, retry := range b.retries {
+		if retry.retryAt <= now.Unix() {
+			args = append(args, uid)
 		}
 	}
-	// Membership moderation is recorded for ordinary chat participants. Room moderation
-	// is also checked because assigned audience accounts do not log in or join IM groups.
+	if len(args) > 3 {
+		retryFilter = " OR s.user_id IN (?" + strings.Repeat(",?", len(args)-4) + ")"
+	}
+	// Rank the assigned accounts within each broadcast. Their positions span the
+	// entire configured interval even when the room was already online at a speed change.
 	rows, err := b.db.QueryContext(ctx, `
-SELECT p.seat,r.room_no,u.id,COALESCE(NULLIF(u.nickname,''),u.username),
+WITH roster AS (
+    SELECT r.room_no,r.id AS room_id,p.user_id,
+           ROW_NUMBER() OVER (PARTITION BY r.id ORDER BY p.seat) - 1 AS room_position,
+           COUNT(*) OVER (PARTITION BY r.id) AS room_size
+    FROM live_audience_pool p JOIN live_rooms r ON r.id=p.room_id AND r.status=1
+    JOIN users u ON u.id=p.user_id AND u.status=1 AND u.is_virtual=1 AND u.id<>r.host_user_id
+), slots AS (
+    SELECT room_no,room_id,user_id,(room_position * ?) DIV room_size AS slot FROM roster
+)
+SELECT s.slot,s.room_no,u.id,COALESCE(NULLIF(u.nickname,''),u.username),
        COALESCE(CONCAT('/',a.bucket,'/',a.object_key),'')
-FROM live_rooms r
-JOIN live_audience_pool p ON p.room_id=r.id
-JOIN users u ON u.id=p.user_id AND u.status=1 AND u.is_virtual=1 AND u.id<>r.host_user_id
+FROM slots s JOIN users u ON u.id=s.user_id
 LEFT JOIN media_assets a ON a.id=u.avatar_asset_id AND a.status=1
-LEFT JOIN im_conversation_members m ON m.conversation_id=r.room_no AND m.user_id=u.id
-LEFT JOIN im_groups g ON g.conversation_id=r.room_no
-WHERE r.status=1 AND (MOD(p.seat-1,60) BETWEEN ? AND ? OR (? & (1 << MOD(p.seat-1,60))) <> 0)
+LEFT JOIN im_conversation_members m ON m.conversation_id=s.room_no AND m.user_id=u.id
+LEFT JOIN im_groups g ON g.conversation_id=s.room_no
+WHERE (s.slot BETWEEN ? AND ?`+retryFilter+`)
   AND (m.user_id IS NULL OR (m.member_status=1 AND (m.mute_until IS NULL OR m.mute_until<=NOW(3))))
   AND COALESCE(g.all_muted,0)=0
   AND NOT COALESCE((SELECT action_type='mute' AND (expires_at IS NULL OR expires_at>NOW(3))
-      FROM live_moderation_actions WHERE live_room_id=r.id AND target_user_id=u.id
+      FROM live_moderation_actions WHERE live_room_id=s.room_id AND target_user_id=u.id
       AND action_type IN ('mute','unmute') ORDER BY id DESC LIMIT 1),0)
   AND NOT COALESCE((SELECT action_type IN ('kick','ban') AND (expires_at IS NULL OR expires_at>NOW(3))
-      FROM live_moderation_actions WHERE live_room_id=r.id AND target_user_id=u.id
-      AND action_type IN ('kick','ban','unban') ORDER BY id DESC LIMIT 1),0)`, start, now.Unix()%60, retryMask)
+      FROM live_moderation_actions WHERE live_room_id=s.room_id AND target_user_id=u.id
+      AND action_type IN ('kick','ban','unban') ORDER BY id DESC LIMIT 1),0)`, args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	pipe := b.cache.Pipeline()
 	type pendingSlot struct {
-		slot   int64
-		result *redis.Cmd
+		uid       int64
+		room      string
+		scheduled int64
+		result    *redis.Cmd
 	}
 	var checks []pendingSlot
 	key := "livebot:sent:" + strconv.FormatInt(minute, 10)
 	for rows.Next() {
 		var room, name, avatar string
-		var seat, uid int64
-		if err = rows.Scan(&seat, &room, &uid, &name, &avatar); err != nil {
+		var slot, uid int64
+		if err = rows.Scan(&slot, &room, &uid, &name, &avatar); err != nil {
 			return err
+		}
+		scheduled := now.Unix() - endSlot + slot
+		if slot < startSlot || slot > endSlot {
+			retry := b.retries[uid]
+			if retry.room != room || retry.scheduled%period != slot || now.Unix()-retry.scheduled >= period {
+				continue
+			}
+			scheduled = retry.scheduled
 		}
 		body, err := chat(room, uid, name, avatar, b.phrase(room), now)
 		if err != nil {
 			return err
 		}
-		// Keep each account's second within the minute across speed changes. New
-		// accounts spread their first messages over the configured interval.
-		firstDue := minute%b.intervalMinutes == ((seat-1)/60)%b.intervalMinutes
-		lastKey := "livebot:last:" + strconv.FormatInt(uid, 10)
-		result := pipe.Eval(ctx, publishOnce, []string{key, im.LiveRoomChannel(room), lastKey},
-			uid, body, now.Unix(), b.intervalMinutes*60, firstDue)
-		checks = append(checks, pendingSlot{(seat - 1) % 60, result})
+		suffix := strconv.FormatInt(uid, 10)
+		keys := []string{key, im.LiveRoomChannel(room), "livebot:last:" + suffix, "livebot:scheduled:" + suffix}
+		result := pipe.Eval(ctx, publishOnce, keys, uid, body, now.Unix(), period, scheduled)
+		checks = append(checks, pendingSlot{uid, room, scheduled, result})
 	}
 	if err = rows.Err(); err != nil {
 		return err
@@ -194,9 +223,9 @@ WHERE r.status=1 AND (MOD(p.seat-1,60) BETWEEN ? AND ? OR (? & (1 << MOD(p.seat-
 			return err
 		}
 	}
-	for due := range b.retrySlots {
-		if due <= now.Unix() {
-			delete(b.retrySlots, due)
+	for uid, retry := range b.retries {
+		if retry.retryAt <= now.Unix() {
+			delete(b.retries, uid)
 		}
 	}
 	for _, check := range checks {
@@ -205,7 +234,7 @@ WHERE r.status=1 AND (MOD(p.seat-1,60) BETWEEN ? AND ? OR (? & (1 << MOD(p.seat-
 			return err
 		}
 		if wait > 0 {
-			b.retrySlots[now.Unix()+wait] |= 1 << check.slot
+			b.retries[check.uid] = delayedSend{room: check.room, scheduled: check.scheduled, retryAt: now.Unix() + wait}
 		}
 	}
 	return nil
