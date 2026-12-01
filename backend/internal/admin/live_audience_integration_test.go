@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -60,9 +61,9 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 			"DELETE FROM douyin_room_profiles WHERE live_room_id IN (SELECT id FROM live_rooms WHERE room_no IN ('qa_first','qa_second'))",
 			"DELETE FROM live_rooms WHERE room_no IN ('qa_first','qa_second')",
 			"DELETE FROM live_audience_pool",
-			"DELETE FROM users WHERE username IN ('first','second','third') OR (is_virtual=1 AND password_hash='!live-audience')",
+			"DELETE FROM users WHERE username IN ('first','second','third','standbyhost') OR (is_virtual=1 AND password_hash='!live-audience')",
 			"DELETE FROM media_assets WHERE bucket='claw-public' AND object_key IN ('audience/avatars/qa-1.jpg','audience/avatars/qa-2.jpg')",
-			"DELETE FROM audit_logs WHERE action='live.audience.generate'",
+			"DELETE FROM audit_logs WHERE action IN ('live.audience.generate','live.audience.rename')",
 		} {
 			if _, e := db.Exec(q); e != nil {
 				t.Error(e)
@@ -100,6 +101,52 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 	}
 	if count("SELECT COUNT(*) FROM live_audience_pool p JOIN users u ON u.id=p.user_id WHERE u.avatar_asset_id>0") != 10000 {
 		t.Fatal("generated viewer missing a photo")
+	}
+	if count("SELECT COUNT(DISTINCT u.nickname) FROM live_audience_pool p JOIN users u ON u.id=p.user_id WHERE u.nickname NOT REGEXP '[0-9]'") != liveaudience.PoolSize {
+		t.Fatal("audience nicknames should be distinct without numeric suffixes")
+	}
+	exec("UPDATE users SET nickname='云帆00001' WHERE username='live_viewer_00001'")
+	exec("UPDATE users SET nickname='我的手写名字' WHERE username='live_viewer_00002'")
+	exec("UPDATE users SET nickname='云帆00001' WHERE id=?", viewer)
+	for range 2 {
+		if err := h.ensureLiveAudience(httptest.NewRequest("POST", "/admin/api/live/audience-pool", nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count("SELECT COUNT(*) FROM users WHERE username='live_viewer_00001' AND nickname NOT REGEXP '[0-9]'") != 1 ||
+		count("SELECT COUNT(*) FROM users WHERE username='live_viewer_00002' AND nickname='我的手写名字'") != 1 ||
+		count("SELECT COUNT(*) FROM users WHERE id=? AND nickname='云帆00001'", viewer) != 1 ||
+		count("SELECT COUNT(*) FROM audit_logs WHERE action='live.audience.rename'") != 1 {
+		t.Fatal("legacy nickname update did not respect account identity, custom names or retries")
+	}
+	exec("INSERT INTO users(username,password_hash,is_virtual) VALUES('standbyhost','!',1)")
+	for _, tc := range []struct {
+		query string
+		total int
+	}{
+		{"", 10004}, {"account_type=live", 3}, {"account_type=real", 3},
+		{"account_type=audience&page=2&page_size=10", 10000}, {"account_type=live&q=third", 0},
+		{"account_type=live&q=first", 1}, {"account_type=real&q=first", 1},
+		{"account_type=audience&q=first", 0}, {"account_type=audience&status=2", 0},
+	} {
+		rec := httptest.NewRecorder()
+		h.listUsers(rec, httptest.NewRequest("GET", "/admin/api/users?"+tc.query, nil))
+		var result struct {
+			Data struct {
+				Total int
+				Items []adminUserListItem
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != 200 || result.Data.Total != tc.total {
+			t.Fatalf("user filter %q: status %d total %d, expected %d", tc.query, rec.Code, result.Data.Total, tc.total)
+		}
+		for _, user := range result.Data.Items {
+			if (user.IsAudienceAccount && (user.IsLiveAccount || !user.IsVirtual)) ||
+				(user.Username == "first" && (user.IsVirtual || !user.IsLiveAccount)) ||
+				(user.Username == "standbyhost" && (!user.IsVirtual || !user.IsLiveAccount)) {
+				t.Fatalf("incorrect account flags for %s", user.Username)
+			}
+		}
 	}
 	if n, err := liveaudience.AssignMissingAvatars(ctx, db); err != nil || n != 0 {
 		t.Fatalf("repeat photo assignment: %d, %v", n, err)

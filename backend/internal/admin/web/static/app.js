@@ -20,6 +20,7 @@
     tableSequence: 0,
     tables: {},
     tablePreferences: {},
+    userAccountType: "",
     routeLoadSerial: 0
   };
 
@@ -383,7 +384,7 @@
 
     return '<div class="admin-data-table" id="' + esc(model.id) +
       '" data-admin-table="' + esc(model.id) + '">' +
-      '<div class="table-toolbar"><label class="table-search">' +
+      '<div class="table-toolbar">' + model.toolbar + '<label class="table-search">' +
       '<span>检索</span><input type="search" data-table-search="' + esc(model.id) +
       '" value="' + esc(model.query) + '" autocomplete="off" placeholder="' +
       (model.remote ? "检索全部记录" : "检索当前已加载列表") + '" ' +
@@ -431,6 +432,7 @@
       total: Number(config.total ?? (Array.isArray(rows) ? rows.length : 0)),
       hasMore: Boolean(config.hasMore),
       remote: config.remote || null,
+      toolbar: config.toolbar || "",
       searchTimer: null,
       requestSerial: 0
     };
@@ -781,7 +783,7 @@
       return;
     }
     const result = await Promise.all([
-      remoteTableData("users", "/admin/api/users"),
+      remoteTableData("users", "/admin/api/users", {account_type: state.userAccountType}),
       remoteTableData("teams", "/admin/api/teams")
     ]);
     if (!isCurrentRouteLoad(loadContext)) return;
@@ -794,9 +796,16 @@
       actions.insertAdjacentHTML("afterbegin",
         '<button class="layui-btn" data-action="team-create">新建团队</button>');
     }
+    const accountTypes = [["", "全部账号"], ["live", "直播账号"], ["audience", "虚拟观看"], ["real", "真实账号"]];
+    const filter = '<label class="table-page-size"><span>账号类型</span><select data-user-account-type>' +
+      accountTypes.map(([value, label]) => '<option value="' + value + '"' +
+        (state.userAccountType === value ? " selected" : "") + '>' + label + '</option>').join("") +
+      '</select></label>';
     const userTable = table([
       { label: "用户", render: (row) => "<strong>" + esc(row.nickname || row.username) +
         "</strong><br><small>ID " + esc(row.id) + " · " + esc(row.username) + "</small>", className: "wrap" },
+      { label: "账号类型", render: (row) => [row.is_live_account && "直播账号",
+        row.is_audience_account && "虚拟观看", !row.is_virtual && "真实账号"].filter(Boolean).join(" · ") },
       { label: "身份", render: (row) => [row.vip_level ? badgeName(row.vip_level) : "", row.official_verified ? "官方认证" : ""].filter(Boolean).join(" · ") || "—" },
       { label: "联系方式", render: (row) => esc(row.mobile || row.email || "—") },
       { label: "团队", render: (row) => row.team_code ? esc(row.team_code + " · " + row.team_name) : "未分组" },
@@ -812,7 +821,8 @@
       pageSize: result[0].page_size,
       total: result[0].total,
       hasMore: result[0].has_more,
-      remote: { path: "/admin/api/users", cacheName: "users" }
+      remote: { path: "/admin/api/users", params: {account_type: state.userAccountType}, cacheName: "users" },
+      toolbar: filter
     });
     const teamTable = table([
       { label: "代码", render: (row) => "<strong>" + esc(row.code) + "</strong>" },
@@ -4528,6 +4538,13 @@
   });
 
   document.addEventListener("change", function (event) {
+    if (event.target.matches("[data-user-account-type]")) {
+      state.userAccountType = event.target.value;
+      const key = tablePreferenceKey("users");
+      state.tablePreferences[key] = Object.assign({}, state.tablePreferences[key], {page: 1});
+      void loadRoute();
+      return;
+    }
     const select = event.target.closest("[data-table-page-size]");
     if (!select) return;
     const model = state.tables[select.dataset.tablePageSize || ""];

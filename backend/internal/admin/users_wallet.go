@@ -18,28 +18,30 @@ import (
 )
 
 type adminUserListItem struct {
-	ManualVIPLevel   int    `json:"manual_vip_level"`
-	RechargeVIPLevel int    `json:"recharge_vip_level"`
-	VIPLevel         int    `json:"vip_level"`
-	OfficialVerified bool   `json:"official_verified"`
-	AvatarID         string `json:"avatar_asset_id"`
-	BackgroundID     string `json:"background_asset_id"`
-	AvatarURL        string `json:"avatar_url"`
-	BackgroundURL    string `json:"background_url"`
-	ID               string `json:"id"`
-	Username         string `json:"username"`
-	CountryCode      string `json:"country_code"`
-	Mobile           string `json:"mobile"`
-	Email            string `json:"email"`
-	Nickname         string `json:"nickname"`
-	Status           int    `json:"status"`
-	IsVirtual        bool   `json:"is_virtual"`
-	TeamCode         string `json:"team_code"`
-	TeamName         string `json:"team_name"`
-	Available        int64  `json:"available"`
-	Frozen           int64  `json:"frozen"`
-	LastLoginAt      any    `json:"last_login_at"`
-	CreatedAt        int64  `json:"created_at"`
+	ManualVIPLevel    int    `json:"manual_vip_level"`
+	RechargeVIPLevel  int    `json:"recharge_vip_level"`
+	VIPLevel          int    `json:"vip_level"`
+	OfficialVerified  bool   `json:"official_verified"`
+	AvatarID          string `json:"avatar_asset_id"`
+	BackgroundID      string `json:"background_asset_id"`
+	AvatarURL         string `json:"avatar_url"`
+	BackgroundURL     string `json:"background_url"`
+	ID                string `json:"id"`
+	Username          string `json:"username"`
+	CountryCode       string `json:"country_code"`
+	Mobile            string `json:"mobile"`
+	Email             string `json:"email"`
+	Nickname          string `json:"nickname"`
+	Status            int    `json:"status"`
+	IsVirtual         bool   `json:"is_virtual"`
+	IsLiveAccount     bool   `json:"is_live_account"`
+	IsAudienceAccount bool   `json:"is_audience_account"`
+	TeamCode          string `json:"team_code"`
+	TeamName          string `json:"team_name"`
+	Available         int64  `json:"available"`
+	Frozen            int64  `json:"frozen"`
+	LastLoginAt       any    `json:"last_login_at"`
+	CreatedAt         int64  `json:"created_at"`
 }
 
 func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -51,39 +53,46 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		keyword, like, like, like, like, like, like, like,
 		status, status,
 	}
-	var total int64
-	if err := h.db.QueryRowContext(r.Context(), `
-		SELECT COUNT(*)
-		FROM users app_user
+	const joins = ` FROM users app_user
 		LEFT JOIN teams team ON team.id=app_user.team_id
-		WHERE (?='' OR CAST(app_user.id AS CHAR) LIKE ?
+		LEFT JOIN live_audience_pool audience ON audience.user_id=app_user.id
+		LEFT JOIN (SELECT DISTINCT host_user_id FROM live_rooms) host ON host.host_user_id=app_user.id`
+	// The other display-only accounts are the host profiles created by virtual-live-bootstrap.
+	const liveAccount = "(audience.user_id IS NULL AND (host.host_user_id IS NOT NULL OR app_user.is_virtual=1))"
+	where := ` WHERE (?='' OR CAST(app_user.id AS CHAR) LIKE ?
 		       OR app_user.username LIKE ? OR app_user.mobile LIKE ?
 		       OR app_user.email LIKE ? OR app_user.nickname LIKE ?
 		       OR team.code LIKE ? OR team.name LIKE ?)
-		  AND (?=0 OR app_user.status=?)`,
-		filterArguments...,
-	).Scan(&total); err != nil {
+		  AND (?=0 OR app_user.status=?)`
+	switch r.URL.Query().Get("account_type") {
+	case "", "all":
+	case "live":
+		where += " AND " + liveAccount
+	case "audience":
+		where += " AND audience.user_id IS NOT NULL"
+	case "real":
+		where += " AND app_user.is_virtual=0"
+	default:
+		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusBadRequest, 400, "账号类型无效")
+		return
+	}
+	var total int64
+	if err := h.db.QueryRowContext(r.Context(), "SELECT COUNT(*)"+joins+where, filterArguments...).Scan(&total); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取用户失败")
 		return
 	}
 	query := `
 		SELECT app_user.id,app_user.username,app_user.country_code,COALESCE(app_user.mobile,''),
 		       COALESCE(app_user.email,''),app_user.nickname,app_user.status,app_user.is_virtual,
+           ` + liveAccount + `,audience.user_id IS NOT NULL,
 		       COALESCE(team.code,''),COALESCE(team.name,''),
 		       COALESCE(wallet.available,0),COALESCE(wallet.frozen,0),
 		       app_user.last_login_at,app_user.created_at,
 		       app_user.avatar_asset_id,app_user.background_asset_id,
-		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.recharge_vip_level,app_user.vip_level,app_user.official_verified
-		FROM users app_user
-		LEFT JOIN teams team ON team.id=app_user.team_id
+		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.recharge_vip_level,app_user.vip_level,app_user.official_verified ` + joins + `
 		LEFT JOIN wallet_accounts wallet ON wallet.user_id=app_user.id AND wallet.currency='COIN'
 		LEFT JOIN media_assets avatar ON avatar.id=app_user.avatar_asset_id AND avatar.bucket='claw-public' AND avatar.status=1
-		LEFT JOIN media_assets background ON background.id=app_user.background_asset_id AND background.bucket='claw-public' AND background.status=1
-		WHERE (?='' OR CAST(app_user.id AS CHAR) LIKE ?
-		       OR app_user.username LIKE ? OR app_user.mobile LIKE ?
-		       OR app_user.email LIKE ? OR app_user.nickname LIKE ?
-		       OR team.code LIKE ? OR team.name LIKE ?)
-		  AND (?=0 OR app_user.status=?)
+		LEFT JOIN media_assets background ON background.id=app_user.background_asset_id AND background.bucket='claw-public' AND background.status=1 ` + where + `
 		ORDER BY app_user.is_virtual ASC,app_user.created_at DESC,app_user.id DESC
 		LIMIT ? OFFSET ?`
 	rows, err := h.db.QueryContext(r.Context(), query,
@@ -101,12 +110,12 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		var id, available, frozen int64
 		var username, countryCode, mobile, email, nickname, teamCode, teamName string
 		var earnedVIP, manualVIP int
-		var official bool
+		var official, isLiveAccount, isAudienceAccount bool
 		var userStatus, virtual int
 		var lastLogin sql.NullTime
 		var createdAt time.Time
 		if err = rows.Scan(
-			&id, &username, &countryCode, &mobile, &email, &nickname, &userStatus, &virtual,
+			&id, &username, &countryCode, &mobile, &email, &nickname, &userStatus, &virtual, &isLiveAccount, &isAudienceAccount,
 			&teamCode, &teamName, &available, &frozen, &lastLogin, &createdAt,
 			&avatarID, &backgroundID, &avatarKey, &backgroundKey, &earnedVIP, &manualVIP, &official,
 		); err != nil {
@@ -118,7 +127,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 			AvatarID: apiDecimalID(avatarID), BackgroundID: apiDecimalID(backgroundID),
 			AvatarURL: h.mediaAssetURL(storage.PublicBucket, avatarKey), BackgroundURL: h.mediaAssetURL(storage.PublicBucket, backgroundKey),
 			ID: apiDecimalID(id), Username: username, CountryCode: countryCode, Mobile: mobile,
-			Email: email, Nickname: nickname, Status: userStatus, IsVirtual: virtual == 1,
+			Email: email, Nickname: nickname, Status: userStatus, IsVirtual: virtual == 1, IsLiveAccount: isLiveAccount, IsAudienceAccount: isAudienceAccount,
 			TeamCode: teamCode, TeamName: teamName, Available: available, Frozen: frozen,
 			LastLoginAt: nullTime(lastLogin), CreatedAt: createdAt.Unix(),
 		})

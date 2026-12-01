@@ -2,6 +2,7 @@ package admin
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -41,18 +42,43 @@ func (h *Handler) ensureLiveAudience(r *http.Request) error {
 	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM live_audience_pool").Scan(&count); err != nil {
 		return err
 	}
-	if count == liveaudience.PoolSize {
-		return tx.Commit()
-	}
-	if count != 0 {
+	if count != 0 && count != liveaudience.PoolSize {
 		return errors.New("unexpected partial live audience pool")
+	}
+	names, err := liveaudience.Nicknames()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(names)
+	if err != nil {
+		return err
+	}
+	const catalogue = `JSON_TABLE(?, '$[*]' COLUMNS(n FOR ORDINALITY, nickname VARCHAR(100) PATH '$')) names`
+	if count == liveaudience.PoolSize {
+		// Match the original generator exactly so a staff-edited nickname survives retries.
+		result, err := tx.ExecContext(ctx, `UPDATE `+catalogue+`
+			JOIN users u ON u.country_code='86' AND u.username=CONCAT('live_viewer_',LPAD(names.n,5,'0'))
+			JOIN live_audience_pool p ON p.user_id=u.id
+			SET u.nickname=names.nickname
+			WHERE u.is_virtual=1 AND BINARY u.nickname=CONCAT(
+				ELT(1+MOD(names.n-1,12),'云帆','山月','星河','海盐','青禾','松风','晨露','落霞','晴川','流萤','初雪','溪石'),LPAD(names.n,5,'0'))`, string(encoded))
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if changed > 0 {
+			if err := auditAdmin(ctx, tx, r, "live.audience.rename", "live_audience_pool", 1, nil, map[string]int64{"renamed": changed}); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
 	}
 	// An unparseable password marker makes these display-only identities inaccessible to login.
 	_, err = tx.ExecContext(ctx, `INSERT INTO users(country_code,username,password_hash,nickname,is_virtual)
- WITH RECURSIVE digits(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM digits WHERE n<99),
- numbered AS (SELECT a.n*100+b.n+1 AS n FROM digits a CROSS JOIN digits b)
- SELECT '86',CONCAT('live_viewer_',LPAD(n,5,'0')),'!live-audience',
- CONCAT(ELT(1+MOD(n-1,12),'云帆','山月','星河','海盐','青禾','松风','晨露','落霞','晴川','流萤','初雪','溪石'),LPAD(n,5,'0')),1 FROM numbered`)
+		SELECT '86',CONCAT('live_viewer_',LPAD(names.n,5,'0')),'!live-audience',names.nickname,1 FROM `+catalogue, string(encoded))
 	if err != nil {
 		return err
 	}
