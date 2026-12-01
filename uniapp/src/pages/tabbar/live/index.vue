@@ -269,10 +269,10 @@
         <text class="section-more" @tap="openFollow">{{ t("home.myFollowing") }}</text>
       </view>
 
-      <view v-if="visibleRooms.length" class="live-grid">
+      <view v-if="rooms.length" class="live-grid">
         <view
-          v-for="room in visibleRooms"
-          :key="String(room.uid || room.stream)"
+          v-for="room in rooms"
+          :key="roomKey(room)"
           class="live-card"
           @tap="openRoom(room)"
         >
@@ -295,8 +295,8 @@
       />
       <view v-else class="section-state">{{ t("home.syncingLive") }}</view>
 
-      <view v-if="rooms.length && (!liveExpanded || !liveFinished)" class="load-more" @tap="showMoreLive">
-        {{ liveExpanded ? (loading.live ? t("home.loading") : t("home.loadMore")) : t("home.viewMoreLive") }}
+      <view v-if="rooms.length && (loading.live || liveError)" class="live-list-status">
+        {{ loading.live ? t("home.loading") : liveError }}
       </view>
     </view>
 
@@ -365,14 +365,18 @@ const lotteryError = ref("");
 const gamesError = ref("");
 const livePage = ref(1);
 const liveFinished = ref(false);
-const liveExpanded = ref(false);
 const launchingFish = ref(false);
 const venuePickerVisible = ref(false);
 const fishingVenues = ref<FishingVenue[]>([]);
 const heroIndex = ref(0);
 const loggedIn = ref(isLoggedIn());
 const nowSeconds = ref(Math.floor(Date.now() / 1000));
-let loadedOnce = false;
+// Home.dashboard previews six rooms. Home.getHot paginates the same order twelve at a time.
+const LIVE_PREVIEW_SIZE = 6;
+const HOT_LIVE_PAGE_SIZE = 12;
+let dashboardRevision = 0;
+let refreshingDashboard = false;
+let bottomPending = false;
 let clockTimer: ReturnType<typeof setInterval> | undefined;
 
 const HOME_REMOTE_CONTENT_URL = "https://cxnv89.cc/assets/js/group.html?p=nbwvtVCM";
@@ -488,7 +492,6 @@ const quickEntries = computed(() => [
 ]);
 
 const featuredRoom = computed(() => rooms.value[0]);
-const visibleRooms = computed(() => (liveExpanded.value ? rooms.value : rooms.value.slice(0, 6)));
 
 const featuredMatches = computed(() => {
   const source = [...(sportsHome.value?.matches || []), ...(sportsHome.value?.upcoming || [])];
@@ -662,35 +665,43 @@ function lotteryCountdown(game: LotteryGame) {
   return [hours, minutes, remain].map((item) => String(item).padStart(2, "0")).join(":");
 }
 
-async function loadRooms(reset = false) {
-  if (loading.live || (liveFinished.value && !reset)) {
+function roomKey(room: LiveRoom) {
+  return String(room.stream || room.id || room.liveuid || room.uid);
+}
+
+async function loadMoreRooms() {
+  if (refreshingDashboard) {
+    bottomPending = true;
     return;
   }
+  if (loading.live || liveFinished.value) return;
+
+  const revision = dashboardRevision;
   loading.live = true;
   liveError.value = "";
-  if (reset) {
-    livePage.value = 1;
-    liveFinished.value = false;
-  }
   try {
-    const list = await getHotLive(livePage.value);
-    if (reset) {
-      rooms.value = list;
-    } else {
-      const known = new Set(rooms.value.map((room) => String(room.uid || room.stream)));
-      rooms.value = rooms.value.concat(
-        list.filter((room) => !known.has(String(room.uid || room.stream)))
-      );
-    }
-    if (!list.length) {
-      liveFinished.value = true;
-    } else {
+    const known = new Set(rooms.value.map(roomKey));
+    // A refresh or a change in the live ranking can make a page overlap the preview.
+    while (!liveFinished.value) {
+      const list = await getHotLive(livePage.value);
+      if (revision !== dashboardRevision) return;
+      const added = list.filter(room => {
+        const key = roomKey(room);
+        if (known.has(key)) return false;
+        known.add(key);
+        return true;
+      });
       livePage.value += 1;
+      liveFinished.value = list.length < HOT_LIVE_PAGE_SIZE;
+      if (added.length) {
+        rooms.value.push(...added);
+        break;
+      }
     }
   } catch {
-    liveError.value = t("home.liveUnavailable");
+    if (revision === dashboardRevision) liveError.value = t("home.liveUnavailable");
   } finally {
-    loading.live = false;
+    if (revision === dashboardRevision) loading.live = false;
   }
 }
 
@@ -766,8 +777,8 @@ function aggregateFishingGame(venues: HomeFishingVenue[]): MiniGameItem | undefi
 
 function applyHomeDashboard(payload: HomeDashboard) {
   rooms.value = payload.live?.items || [];
-  livePage.value = rooms.value.length ? 2 : 1;
-  liveFinished.value = rooms.value.length < 6;
+  livePage.value = 1;
+  liveFinished.value = payload.live?.status === "ok" && rooms.value.length < LIVE_PREVIEW_SIZE;
   normalizeAggregateSports(payload);
   normalizeAggregateLottery(payload);
   const game = aggregateFishingGame(payload.fishing?.items || []);
@@ -784,27 +795,37 @@ function applyHomeDashboard(payload: HomeDashboard) {
 }
 
 async function loadDashboard() {
+  const revision = ++dashboardRevision;
+  refreshingDashboard = true;
   loading.live = true;
   loading.sports = true;
   loading.lottery = true;
   loading.games = true;
   try {
     const payload = await getHomeDashboard();
+    if (revision !== dashboardRevision) return;
     if (!payload) {
       throw new Error(t("home.emptyDashboard"));
     }
     applyHomeDashboard(payload);
   } catch {
+    if (revision !== dashboardRevision) return;
     liveError.value = t("home.liveUnavailable");
     sportsError.value = t("home.sportsUnavailable");
     lotteryError.value = t("home.lotteryUnavailable");
     gamesError.value = t("home.gamesUnavailable");
   } finally {
+    if (revision !== dashboardRevision) return;
+    refreshingDashboard = false;
     loading.live = false;
     loading.sports = false;
     loading.lottery = false;
     loading.games = false;
     uni.stopPullDownRefresh();
+    if (bottomPending) {
+      bottomPending = false;
+      void loadMoreRooms();
+    }
   }
 }
 
@@ -917,14 +938,6 @@ async function launchFishingVenue(venue: FishingVenue) {
   }
 }
 
-function showMoreLive() {
-  if (!liveExpanded.value) {
-    liveExpanded.value = true;
-    return;
-  }
-  void loadRooms(false);
-}
-
 function startClock() {
   if (clockTimer) {
     clearInterval(clockTimer);
@@ -946,12 +959,7 @@ onShow(() => {
   loggedIn.value = isLoggedIn();
   startClock();
   mountHomeRemoteContent();
-  if (!loadedOnce) {
-    loadedOnce = true;
-    void loadDashboard();
-  } else {
-    void loadDashboard();
-  }
+  void loadDashboard();
 });
 
 onHide(() => {
@@ -959,6 +967,8 @@ onHide(() => {
   unmountHomeRemoteContent();
 });
 onUnload(() => {
+  dashboardRevision++;
+  bottomPending = false;
   stopClock();
   unmountHomeRemoteContent();
 });
@@ -968,11 +978,7 @@ onPullDownRefresh(() => {
   void loadDashboard();
 });
 
-onReachBottom(() => {
-  if (liveExpanded.value) {
-    void loadRooms(false);
-  }
-});
+onReachBottom(loadMoreRooms);
 </script>
 
 <style scoped>
@@ -1830,17 +1836,11 @@ onReachBottom(() => {
   font-weight: 500;
 }
 
-.load-more {
-  display: flex;
-  height: 70rpx;
-  align-items: center;
-  justify-content: center;
-  margin-top: 18rpx;
-  border-radius: 35rpx;
-  color: var(--brand);
+.live-list-status {
+  padding-top: 18rpx;
+  color: var(--ink-3);
   font-size: 23rpx;
-  font-weight: 800;
-  background: var(--brand-soft);
+  text-align: center;
 }
 
 @media screen and (max-width: 360px) {
