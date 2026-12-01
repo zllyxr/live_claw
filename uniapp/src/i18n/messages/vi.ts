@@ -1159,8 +1159,9 @@ const messages = {
       "loadFailed": "Không tải được phiếu mua hàng"
     },
     "withdraw": {
-      pinTitle: "Mã PIN rút tiền",
-      changePin: "Đổi mã PIN",
+      pinTitle: "Mã PIN giao dịch",
+      setupPinLink: "Thiết lập mã PIN giao dịch để rút tiền",
+      pinStatusRetry: "Không tải được trạng thái mã PIN. Nhấn để thử lại.",
       oldPin: "Mã PIN hiện tại",
       loginProof: "Mật khẩu đăng nhập",
       newPin: "Mã PIN mới gồm 6 chữ số",

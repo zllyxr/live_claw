@@ -375,6 +375,12 @@
       }
     },
     {
+      "path": "pages/settings/transaction-pin",
+      "style": {
+        "navigationBarTitleText": "%nav.transactionPin%"
+      }
+    },
+    {
       "path": "pages/settings/cancel",
       "style": {
         "navigationBarTitleText": "%nav.cancelAccount%"

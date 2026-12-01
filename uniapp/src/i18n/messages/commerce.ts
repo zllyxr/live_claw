@@ -108,8 +108,9 @@ const zhCN = {
     loadFailed: "优惠加载失败"
   },
   withdraw: {
-    pinTitle: "提现交易密码",
-    changePin: "修改密码",
+    pinTitle: "交易密码",
+    setupPinLink: "尚未设置交易密码，去设置",
+    pinStatusRetry: "无法读取交易密码状态，点此重试",
     oldPin: "原交易密码",
     loginProof: "登录密码",
     newPin: "新交易密码（6位数字）",
@@ -533,8 +534,9 @@ const enUS = {
     loadFailed: "Failed to load offers"
   },
   withdraw: {
-    pinTitle: "Withdrawal PIN",
-    changePin: "Change PIN",
+    pinTitle: "Transaction PIN",
+    setupPinLink: "Set up a transaction PIN to withdraw",
+    pinStatusRetry: "Couldn’t load your PIN status. Tap to retry.",
     oldPin: "Current PIN",
     loginProof: "Login password",
     newPin: "New 6-digit PIN",
@@ -957,8 +959,9 @@ const jaJP = {
     loadFailed: "キャンペーンを読み込めませんでした"
   },
   withdraw: {
-    pinTitle: "出金用暗証番号",
-    changePin: "変更",
+    pinTitle: "取引用暗証番号",
+    setupPinLink: "取引用暗証番号を設定する",
+    pinStatusRetry: "暗証番号の状態を取得できません。タップして再試行してください。",
     oldPin: "現在の暗証番号",
     loginProof: "ログインパスワード",
     newPin: "新しい暗証番号（数字6桁）",
@@ -1381,8 +1384,9 @@ const koKR = {
     loadFailed: "프로모션을 불러오지 못했습니다"
   },
   withdraw: {
-    pinTitle: "출금 비밀번호",
-    changePin: "변경",
+    pinTitle: "거래 비밀번호",
+    setupPinLink: "출금하려면 거래 비밀번호를 설정하세요",
+    pinStatusRetry: "비밀번호 상태를 불러올 수 없습니다. 눌러서 다시 시도하세요.",
     oldPin: "기존 출금 비밀번호",
     loginProof: "로그인 비밀번호",
     newPin: "새 출금 비밀번호(숫자 6자리)",

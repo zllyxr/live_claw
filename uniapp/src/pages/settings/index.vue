@@ -9,6 +9,10 @@
         <text>{{ t("settings.password") }}</text>
         <text class="arrow">›</text>
       </view>
+      <view class="menu-item" @tap="openTransactionPin">
+        <text>{{ t("commerce.withdraw.pinTitle") }}</text>
+        <text class="arrow">›</text>
+      </view>
       <view class="menu-item" @tap="openCancel">
         <text>{{ t("settings.cancel") }}</text>
         <text class="arrow">›</text>
@@ -60,6 +64,12 @@ function openProfile() {
 function openPassword() {
   if (requireLogin()) {
     uni.navigateTo({ url: "/pages/settings/password" });
+  }
+}
+
+function openTransactionPin() {
+  if (requireLogin()) {
+    uni.navigateTo({ url: "/pages/settings/transaction-pin" });
   }
 }
 

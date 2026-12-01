@@ -1,0 +1,8 @@
+{
+  "note": "交易密码可在设置中单独管理。提现时输入六位交易密码确认。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9107103,
+  "sha256": "e5a6f4459c9686f01f881d76baffedcd87b3be712db02e6f8170b28dba262914"
+}
