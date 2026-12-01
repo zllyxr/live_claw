@@ -664,14 +664,17 @@ func (s *Service) Orders(
 	}
 	summaryQuery := `
 		SELECT COUNT(*),COALESCE(SUM(total_bet),0),COALESCE(SUM(total_payout),0),
-		       COALESCE(SUM(CASE WHEN status IN (1,2) THEN total_payout-total_bet ELSE 0 END),0)
+		       COALESCE(SUM(CASE WHEN status IN (1,2)
+		           THEN CAST(total_payout AS DECIMAL(20,0)) - CAST(total_bet AS DECIMAL(20,0))
+		           ELSE 0 END),0)
 		FROM sports_bet_orders WHERE user_id=?`
 	summaryArgs := []any{userID}
 	if matchID > 0 {
 		summaryQuery += " AND match_id=?"
 		summaryArgs = append(summaryArgs, matchID)
 	}
-	var count, totalBet, totalPayout, profitLoss int64
+	var count int64
+	var totalBet, totalPayout, profitLoss string
 	if err = s.db.QueryRowContext(ctx, summaryQuery, summaryArgs...).Scan(
 		&count, &totalBet, &totalPayout, &profitLoss,
 	); err != nil {
@@ -680,10 +683,10 @@ func (s *Service) Orders(
 	return map[string]any{
 		"list": items, "items": items, "orders": items, "page": strconv.Itoa(page),
 		"total_count":  strconv.FormatInt(count, 10),
-		"total_bet":    strconv.FormatInt(totalBet, 10),
-		"total_payout": strconv.FormatInt(totalPayout, 10),
-		"profit_loss":  strconv.FormatInt(profitLoss, 10),
-		"net_amount":   strconv.FormatInt(profitLoss, 10),
+		"total_bet":    totalBet,
+		"total_payout": totalPayout,
+		"profit_loss":  profitLoss,
+		"net_amount":   profitLoss,
 	}, nil
 }
 
