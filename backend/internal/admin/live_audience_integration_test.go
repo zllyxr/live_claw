@@ -127,6 +127,7 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 		{"", 10004}, {"account_type=live", 3}, {"account_type=real", 3},
 		{"account_type=audience&page=2&page_size=10", 10000}, {"account_type=live&q=third", 0},
 		{"account_type=live&q=first", 1}, {"account_type=real&q=first", 1},
+		{"account_type=audience&q=我的手写名字", 1}, {"account_type=real&q=我的手写名字", 0},
 		{"account_type=audience&q=first", 0}, {"account_type=audience&status=2", 0},
 	} {
 		rec := httptest.NewRecorder()

@@ -62,7 +62,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	where := ` WHERE (?='' OR CAST(app_user.id AS CHAR) LIKE ?
 		       OR app_user.username LIKE ? OR app_user.mobile LIKE ?
 		       OR app_user.email LIKE ? OR app_user.nickname LIKE ?
-		       OR team.code LIKE ? OR team.name LIKE ?)
+		       OR CONVERT(team.code USING utf8mb4) COLLATE utf8mb4_bin LIKE ? OR team.name LIKE ?)
 		  AND (?=0 OR app_user.status=?)`
 	switch r.URL.Query().Get("account_type") {
 	case "", "all":
