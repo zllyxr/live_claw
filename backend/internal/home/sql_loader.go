@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
 	"net/url"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ func (l *SQLLoader) LiveRooms(ctx context.Context) ([]LiveRoom, error) {
 		       COALESCE(avatar.bucket,''),COALESCE(avatar.object_key,''),
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(u.nickname,''),u.username),
 		       room.provider,room.provider_room_id,room.provider_page,
-		       COALESCE(profile.cover_url,''),COALESCE(profile.avatar_url,'')
+		       COALESCE(profile.cover_url,''),COALESCE(profile.avatar_url,''), `+liveaudience.Counts+`
 		FROM live_rooms room
 		JOIN users u ON u.id=room.host_user_id AND u.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -76,10 +77,11 @@ func (l *SQLLoader) LiveRooms(ctx context.Context) ([]LiveRoom, error) {
 			&item.ID, &item.UID, &item.Stream, &item.Title,
 			&coverBucket, &coverKey, &avatarBucket, &avatarKey,
 			&item.UserNickname, &item.Provider, &item.ProviderRoomID, &item.Pull,
-			&remoteCover, &remoteAvatar,
+			&remoteCover, &remoteAvatar, &item.VirtualCount, &item.RealCount,
 		); err != nil {
 			return nil, err
 		}
+		item.OnlineCount = item.VirtualCount + item.RealCount + 1 // Include the host, as in the room roster.
 		item.Thumb = l.assetURL(coverBucket, coverKey)
 		item.Avatar = l.assetURL(avatarBucket, avatarKey)
 		if item.Thumb == "" && validRemoteAssetURL(remoteCover) {

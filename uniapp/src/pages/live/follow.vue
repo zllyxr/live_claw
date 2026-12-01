@@ -15,7 +15,7 @@
           <view class="anchor-row">
             <image :src="avatarOf(room)" mode="aspectFill" />
             <text>{{ anchorName(room) || t("home.host") }}</text>
-            <text>{{ t("home.people", { count: displayCount(room.nums || room.hotvotes) }) }}</text>
+            <text>{{ t("home.people", { count: displayCount(room.nums || room.hotvotes) }) }}<text v-if="room.virtual_count"> · {{ t("live.virtualCount", { count: room.virtual_count }) }}</text></text>
           </view>
         </view>
       </view>

@@ -1,0 +1,76 @@
+package admin
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/zllyxr/live_claw/backend/internal/httpx"
+	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
+)
+
+func (h *Handler) generateLiveAudience(w http.ResponseWriter, r *http.Request) {
+	if err := h.ensureLiveAudience(r); err != nil {
+		slog.Error("initialize live audience", "error", err)
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "生成虚拟观众失败")
+		return
+	}
+	if err := liveaudience.Reconcile(r.Context(), h.db); err != nil {
+		slog.Error("allocate live audience", "error", err)
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "观众池已生成，房间分配将自动重试")
+		return
+	}
+	httpx.OK(w, httpx.RequestID(r.Context()), map[string]any{"pool_size": liveaudience.PoolSize})
+}
+
+func (h *Handler) ensureLiveAudience(r *http.Request) error {
+	ctx := r.Context()
+	tx, err := h.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Serialize this one-time operation across all admin instances.
+	var permission string
+	if err = tx.QueryRowContext(ctx, "SELECT permission_key FROM admin_permissions WHERE permission_key='live.write' FOR UPDATE").Scan(&permission); err != nil {
+		return err
+	}
+	var count int
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM live_audience_pool").Scan(&count); err != nil {
+		return err
+	}
+	if count == liveaudience.PoolSize {
+		return tx.Commit()
+	}
+	if count != 0 {
+		return errors.New("unexpected partial live audience pool")
+	}
+	// An unparseable password marker makes these display-only identities inaccessible to login.
+	_, err = tx.ExecContext(ctx, `INSERT INTO users(country_code,username,password_hash,nickname,is_virtual)
+ WITH RECURSIVE digits(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM digits WHERE n<99),
+ numbered AS (SELECT a.n*100+b.n+1 AS n FROM digits a CROSS JOIN digits b)
+ SELECT '86',CONCAT('live_viewer_',LPAD(n,5,'0')),'!live-audience',
+ CONCAT(ELT(1+MOD(n-1,12),'云帆','山月','星河','海盐','青禾','松风','晨露','落霞','晴川','流萤','初雪','溪石'),LPAD(n,5,'0')),1 FROM numbered`)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO live_audience_pool(seat,user_id)
+ SELECT ROW_NUMBER() OVER (ORDER BY RAND(),id),id FROM users
+ WHERE country_code='86' AND username REGEXP '^live_viewer_[0-9]{5}$' AND password_hash='!live-audience' AND is_virtual=1`)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != liveaudience.PoolSize {
+		return fmt.Errorf("unexpected audience size %d", n)
+	}
+	if err = auditAdmin(ctx, tx, r, "live.audience.generate", "live_audience_pool", 1, nil, map[string]int{"created": liveaudience.PoolSize}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

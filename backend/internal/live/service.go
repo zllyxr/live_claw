@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
 )
 
 var (
@@ -36,22 +37,23 @@ type Service struct {
 }
 
 type Room struct {
-	directHLS        string
-	ID               int64
-	RoomNo           string
-	HostUserID       int64
-	Title            string
-	Provider         string
-	ProviderRoomID   string
-	ProviderPage     string
-	Status           int
-	Nickname         string
-	AvatarURL        string
-	CoverURL         string
-	updatedAt        time.Time
-	profileUpdatedAt time.Time
-	verifiedAt       sql.NullTime
-	resolveStatus    int
+	virtualCount, realCount int
+	directHLS               string
+	ID                      int64
+	RoomNo                  string
+	HostUserID              int64
+	Title                   string
+	Provider                string
+	ProviderRoomID          string
+	ProviderPage            string
+	Status                  int
+	Nickname                string
+	AvatarURL               string
+	CoverURL                string
+	updatedAt               time.Time
+	profileUpdatedAt        time.Time
+	verifiedAt              sql.NullTime
+	resolveStatus           int
 }
 
 type Source struct {
@@ -99,7 +101,7 @@ func (s *Service) Hot(ctx context.Context, page int, pageSize int) ([]map[string
 		       room.provider,room.provider_room_id,room.provider_page,COALESCE(room.direct_hls_url,''),room.status,
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 		       COALESCE(NULLIF(profile.avatar_url,''),''),
-		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status
+		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status,`+liveaudience.Counts+`
 		FROM live_rooms room
 		JOIN users user ON user.id=room.host_user_id AND user.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -114,7 +116,7 @@ func (s *Service) Hot(ctx context.Context, page int, pageSize int) ([]map[string
 	defer rows.Close()
 	items := make([]map[string]any, 0, pageSize)
 	for rows.Next() {
-		room, scanErr := scanRoom(rows)
+		room, scanErr := scanRoom(rows, true)
 		if scanErr != nil {
 			return nil, scanErr
 		}
@@ -156,7 +158,7 @@ func (s *Service) Room(ctx context.Context, liveUserID int64, stream string) (Ro
 			liveUserID,
 		)
 	}
-	room, err := scanRoom(row)
+	room, err := scanRoom(row, false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Room{}, ErrRoomNotFound
 	}
@@ -177,43 +179,23 @@ func (s *Service) Enter(
 	if err != nil {
 		return nil, err
 	}
-	viewer := map[string]any{}
-	if userID > 0 {
-		var nickname, avatarURL string
-		err = s.db.QueryRowContext(ctx, `
-			SELECT COALESCE(NULLIF(user.nickname,''),user.username),
-			       COALESCE(CONCAT(asset.bucket,'/',asset.object_key),'')
-			FROM users user
-			LEFT JOIN media_assets asset ON asset.id=user.avatar_asset_id AND asset.status=1
-			WHERE user.id=? AND user.status=1`,
-			userID,
-		).Scan(&nickname, &avatarURL)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		if err == nil {
-			viewer = map[string]any{
-				"id": strconv.FormatInt(userID, 10), "uid": strconv.FormatInt(userID, 10),
-				"user_nicename": nickname, "user_nickname": nickname,
-				"avatar": avatarURL, "avatar_thumb": avatarURL,
-			}
-		}
+	data, err := s.audience(ctx, room)
+	if err != nil {
+		return nil, err
 	}
-	host := formatRoomUser(room)
-	users := []map[string]any{host}
-	if userID > 0 && userID != liveUserID && len(viewer) > 0 {
-		users = append(users, viewer)
+	data["liveuid"] = strconv.FormatInt(room.HostUserID, 10)
+	data["stream"] = room.RoomNo
+	data["provider"] = room.Provider
+	data["title"] = room.Title
+	data["source_page"] = room.ProviderPage
+	data["pull"] = room.ProviderPage
+	data["live_user"] = formatRoomUser(room)
+	data["vip"] = map[string]string{"type": "1"}
+	data["im"] = map[string]any{
+		"transport": "native", "websocket": "/ws/im",
+		"conversation_id": conversationID,
 	}
-	return map[string]any{
-		"liveuid": strconv.FormatInt(room.HostUserID, 10), "stream": room.RoomNo,
-		"provider": room.Provider, "title": room.Title, "source_page": room.ProviderPage, "pull": room.ProviderPage,
-		"userlist": users, "nums": strconv.Itoa(len(users)), "votestotal": "0",
-		"live_user": host, "vip": map[string]string{"type": "1"},
-		"im": map[string]any{
-			"transport": "native", "websocket": "/ws/im",
-			"conversation_id": conversationID,
-		},
-	}, nil
+	return data, nil
 }
 
 func (s *Service) Join(
@@ -244,13 +226,24 @@ func (s *Service) Leave(ctx context.Context, userID int64, liveUserID int64, str
 	if userID < 1 || userID == room.HostUserID {
 		return nil
 	}
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE im_conversation_members
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `
+  UPDATE im_conversation_members
 		SET member_status=2,left_at=CURRENT_TIMESTAMP(3)
 		WHERE conversation_id=? AND user_id=? AND member_status=1`,
 		room.RoomNo, userID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM live_viewer_presence WHERE room_id=? AND user_id=?", room.ID, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Service) joinConversation(ctx context.Context, room Room, userID int64) (string, error) {
@@ -331,21 +324,28 @@ func (s *Service) joinConversation(ctx context.Context, room Room, userID int64)
 	if err != nil {
 		return "", err
 	}
+	if userID != room.HostUserID {
+		if _, err = tx.ExecContext(ctx, touchViewerSQL, userID, room.ID); err != nil {
+			return "", err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return "", err
 	}
 	return room.RoomNo, nil
 }
 
-func (s *Service) Users(ctx context.Context, liveUserID int64, stream string) (map[string]any, error) {
+func (s *Service) Users(ctx context.Context, liveUserID int64, stream string, viewerID int64) (map[string]any, error) {
 	room, err := s.Room(ctx, liveUserID, stream)
 	if err != nil {
 		return nil, err
 	}
-	users := []map[string]any{formatRoomUser(room)}
-	return map[string]any{
-		"userlist": users, "nums": strconv.Itoa(len(users)), "votestotal": "0",
-	}, nil
+	if viewerID > 0 && viewerID != room.HostUserID {
+		if _, err = s.db.ExecContext(ctx, touchViewerSQL, viewerID, room.ID); err != nil {
+			return nil, err
+		}
+	}
+	return s.audience(ctx, room)
 }
 
 func (s *Service) Resolve(
@@ -630,7 +630,7 @@ func formatRoom(room Room) map[string]any {
 		"stream":  room.RoomNo, "pull": room.ProviderPage, "flvpull": "",
 		"user_nicename": room.Nickname, "user_nickname": room.Nickname,
 		"title": room.Title, "avatar": room.AvatarURL, "avatar_thumb": room.AvatarURL,
-		"thumb": room.CoverURL, "city": "", "nums": "1", "hotvotes": "0",
+		"thumb": room.CoverURL, "city": "", "nums": strconv.Itoa(1 + room.virtualCount + room.realCount), "virtual_count": room.virtualCount, "real_count": room.realCount, "hotvotes": "0",
 		"type": "0", "type_val": "", "provider": room.Provider,
 		"provider_room_id": room.ProviderRoomID, "source_page": room.ProviderPage,
 	}
@@ -645,12 +645,16 @@ func formatRoomUser(room Room) map[string]any {
 	}
 }
 
-func scanRoom(row interface{ Scan(...any) error }) (Room, error) {
+func scanRoom(row interface{ Scan(...any) error }, withCounts bool) (Room, error) {
 	var room Room
-	err := row.Scan(
+	dest := []any{
 		&room.ID, &room.RoomNo, &room.HostUserID, &room.Title,
 		&room.Provider, &room.ProviderRoomID, &room.ProviderPage, &room.directHLS, &room.Status,
 		&room.Nickname, &room.AvatarURL, &room.CoverURL, &room.updatedAt, &room.profileUpdatedAt, &room.verifiedAt, &room.resolveStatus,
-	)
+	}
+	if withCounts {
+		dest = append(dest, &room.virtualCount, &room.realCount)
+	}
+	err := row.Scan(dest...)
 	return room, err
 }

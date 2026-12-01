@@ -87,6 +87,9 @@ GRANT SELECT, INSERT ON \`${MYSQL_DATABASE}\`.\`wallet_ledger_entries\` TO 'claw
 GRANT SELECT, INSERT ON \`${MYSQL_DATABASE}\`.\`withdraw_orders\` TO 'claw_api'@'%';
 GRANT SELECT, UPDATE ON \`${MYSQL_DATABASE}\`.\`douyin_room_profiles\` TO 'claw_api'@'%';
 GRANT SELECT, UPDATE ON \`${MYSQL_DATABASE}\`.\`live_rooms\` TO 'claw_api'@'%';
+GRANT SELECT, UPDATE ON \`${MYSQL_DATABASE}\`.\`live_audience_pool\` TO 'claw_api'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`${MYSQL_DATABASE}\`.\`live_audience_sessions\` TO 'claw_api'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`${MYSQL_DATABASE}\`.\`live_viewer_presence\` TO 'claw_api'@'%';
 GRANT INSERT ON \`${MYSQL_DATABASE}\`.\`im_moderation_actions\` TO 'claw_api'@'%';
 GRANT INSERT ON \`${MYSQL_DATABASE}\`.\`live_moderation_actions\` TO 'claw_api'@'%';
 GRANT INSERT ON \`${MYSQL_DATABASE}\`.\`user_reports\` TO 'claw_api'@'%';
@@ -216,6 +219,8 @@ REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'claw_virtual'@'%';
 GRANT SELECT, INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`users\` TO 'claw_virtual'@'%';
 GRANT SELECT, INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`media_assets\` TO 'claw_virtual'@'%';
 GRANT SELECT, INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`live_rooms\` TO 'claw_virtual'@'%';
+GRANT SELECT, UPDATE ON \`${MYSQL_DATABASE}\`.\`live_audience_pool\` TO 'claw_virtual'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON \`${MYSQL_DATABASE}\`.\`live_audience_sessions\` TO 'claw_virtual'@'%';
 GRANT SELECT, INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`douyin_room_profiles\` TO 'claw_virtual'@'%';
 GRANT INSERT ON \`${MYSQL_DATABASE}\`.\`wallet_accounts\` TO 'claw_virtual'@'%';
 GRANT INSERT ON \`${MYSQL_DATABASE}\`.\`audit_logs\` TO 'claw_virtual'@'%';

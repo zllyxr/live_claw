@@ -417,7 +417,13 @@ func (s *Server) compat(w http.ResponseWriter, r *http.Request) {
 		s.writeLiveCompat(w, err, data)
 	case "Live.getUserLists":
 		liveUserID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("liveuid")), 10, 64)
-		data, err := s.live.Users(r.Context(), liveUserID, r.FormValue("stream"))
+		var viewerID int64
+		if uid, _ := strconv.ParseInt(r.FormValue("uid"), 10, 64); uid > 0 && r.FormValue("token") != "" {
+			if _, err := s.auth.Authenticate(r.Context(), uid, r.FormValue("token")); err == nil {
+				viewerID = uid
+			}
+		}
+		data, err := s.live.Users(r.Context(), liveUserID, r.FormValue("stream"), viewerID)
 		s.writeLiveCompat(w, err, data)
 	case "IM.joinLive":
 		userID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("uid")), 10, 64)

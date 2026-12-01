@@ -13,6 +13,7 @@ export interface SessionState {
 }
 
 export interface UserProfile {
+  is_virtual?: boolean;
   vip_level?: number;
   vip_icon?: string;
   official_verified?: boolean;
@@ -240,6 +241,7 @@ export interface UserMenuItem {
 }
 
 export interface LiveRoom {
+  virtual_count?: number;
   uid?: string;
   liveuid?: string;
   stream?: string;

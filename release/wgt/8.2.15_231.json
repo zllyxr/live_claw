@@ -1,0 +1,8 @@
+{
+  "note": "直播间显示已分配的虚拟观众，观众名单与人数同步更新。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9107630,
+  "sha256": "9664eff6f1766cad32f3242eff699d41ea9a6a551149f422cd4fc385a61ba46d"
+}

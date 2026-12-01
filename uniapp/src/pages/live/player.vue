@@ -64,14 +64,11 @@
 
       <scroll-view scroll-x class="audience-strip" :show-scrollbar="false">
         <view class="audience-inner">
-          <image
-            v-for="item in audienceUsers"
-            :key="userId(item)"
-            class="audience-avatar"
-            :src="userAvatar(item)"
-            mode="aspectFill"
-            @tap="openUser(item)"
-          />
+          <template v-for="item in audienceUsers" :key="userId(item)">
+            <view v-if="item.is_virtual && !item.avatar" class="audience-avatar initial-avatar"
+              :style="{ backgroundColor: avatarColor(item) }" @tap="openUser(item)">{{ userName(item).slice(0, 1) }}</view>
+            <image v-else class="audience-avatar" :src="userAvatar(item)" mode="aspectFill" @tap="openUser(item)" />
+          </template>
         </view>
       </scroll-view>
 
@@ -230,13 +227,16 @@
           </view>
         </view>
         <scroll-view v-else-if="panel === 'users'" scroll-y class="user-list sheet-body" :show-scrollbar="false">
+          <text v-if="virtualCount" class="sheet-subtitle">{{ t("live.virtualCount", { count: virtualCount }) }}</text>
           <view v-for="item in onlineSheetUsers" :key="userId(item)" class="user-row" @tap="openUser(item)">
-            <image class="user-avatar" :src="userAvatar(item)" mode="aspectFill" />
+            <view v-if="item.is_virtual && !item.avatar" class="user-avatar initial-avatar"
+              :style="{ backgroundColor: avatarColor(item) }">{{ userName(item).slice(0, 1) }}</view>
+            <image v-else class="user-avatar" :src="userAvatar(item)" mode="aspectFill" />
             <view class="user-main">
-              <text class="user-name">{{ userName(item) }}</text>
+              <text class="user-name">{{ userName(item) }}{{ item.is_virtual ? " · " + t("live.virtualViewer") : "" }}</text>
               <text class="user-id">{{ t("live.userContribution", { id: userId(item) || "-", value: userContribution(item) }) }}</text>
             </view>
-            <button class="row-action" @tap.stop="chooseManageUser(item)">{{ t("live.manage") }}</button>
+            <button v-if="!item.is_virtual" class="row-action" @tap.stop="chooseManageUser(item)">{{ t("live.manage") }}</button>
           </view>
           <view v-if="!onlineSheetUsers.length" class="sheet-empty">{{ t("live.noOnlineUsers") }}</view>
         </scroll-view>
@@ -582,6 +582,7 @@ const BRAND_ICON_ROUND = staticAsset("/static/brand/icon-round.webp");
 const anchorAvatar = ref(BRAND_ICON_ROUND);
 const roomVotes = ref("0");
 const initialNums = ref("0");
+const virtualCount = ref(0);
 let leavingRoom = false;
 let disposed = false;
 let visible = true;
@@ -808,6 +809,7 @@ function applyLiveUserListInfo(info: unknown) {
   }
   const nums = textValue(record, ["nums", "total", "count"], "");
   if (nums) {
+    virtualCount.value = numberValue(record, ["virtual_count"]);
     initialNums.value = nums;
   }
   const votes = textValue(record, ["votestotal", "votes"], "");
@@ -1503,6 +1505,11 @@ function userId(item?: UserProfile) {
 
 function userName(item?: UserProfile) {
   return item?.user_nicename || item?.user_nickname || t("me.defaultUser");
+}
+
+const avatarColors = ["#387c7a", "#526c9a", "#82668c", "#9a6756", "#587a5b", "#806c50"];
+function avatarColor(item: UserProfile) {
+  return avatarColors[Number(userId(item).slice(-4)) % avatarColors.length];
 }
 
 function userAvatar(item?: UserProfile) {
@@ -2402,6 +2409,15 @@ onUnmounted(() => {
   border: 2rpx solid rgba(255, 255, 255, 0.55);
   border-radius: 50%;
   background: #222;
+}
+
+.initial-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: 700;
+  font-size: 26rpx;
 }
 
 .room-tools {

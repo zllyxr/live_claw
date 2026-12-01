@@ -45,6 +45,8 @@ type LiveRoom struct {
 	Thumb          string `json:"thumb"`
 	Avatar         string `json:"avatar"`
 	UserNickname   string `json:"user_nickname"`
+	VirtualCount   int64  `json:"virtual_count"`
+	RealCount      int64  `json:"real_count"`
 	OnlineCount    int64  `json:"nums"`
 	Provider       string `json:"provider"`
 	ProviderRoomID string `json:"provider_room_id"`

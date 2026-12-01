@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zllyxr/live_claw/backend/internal/home"
+	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
 )
 
 const confirmationDelay = 15 * time.Second
@@ -61,6 +62,9 @@ func (s *Service) recordProbe(ctx context.Context, room Room, source Source, pro
 		if err == nil && offline {
 			_, err = tx.ExecContext(ctx, `UPDATE live_rooms SET status=0 WHERE id=?`, room.ID)
 			if err == nil {
+				err = liveaudience.SyncRoom(ctx, tx, room.ID, false)
+			}
+			if err == nil {
 				_, err = tx.ExecContext(ctx, `UPDATE im_conversations SET status=0 WHERE id=? AND conversation_type=3`, room.RoomNo)
 			}
 		}
@@ -85,7 +89,14 @@ func (s *Service) recordProbe(ctx context.Context, room Room, source Source, pro
 func (s *Service) Monitor(ctx context.Context, logger *slog.Logger) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+	var nextAudienceCheck time.Time
 	for ctx.Err() == nil {
+		if !time.Now().Before(nextAudienceCheck) {
+			if err := liveaudience.Reconcile(ctx, s.db); err != nil && ctx.Err() == nil {
+				logger.Error("refresh live audience", "error", err)
+			}
+			nextAudienceCheck = time.Now().Add(30 * time.Second)
+		}
 		if err := s.checkDueRooms(ctx, logger); err != nil && ctx.Err() == nil {
 			logger.Error("select live sources for verification", "error", err)
 		}

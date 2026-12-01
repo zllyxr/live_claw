@@ -1281,7 +1281,11 @@
       actions.insertAdjacentHTML("afterbegin",
         '<button class="layui-btn" data-action="live-create">新增直播间</button>');
     }
+    if (has("live.write") && !data.audience_pool_size) {
+      actions.insertAdjacentHTML("beforeend", '<button class="layui-btn" data-action="live-audience-generate">生成 1 万个虚拟观众</button>');
+    }
     const roomTable = table([
+      { label: "观众（真实 / 虚拟）", render: row => esc(row.real_viewers) + " / " + esc(row.virtual_viewers) },
       { label: "直播间", render: (row) => "<strong>" + esc(row.title) + "</strong><br><small>" + esc(row.room_no) + "</small>", className: "wrap" },
       { label: "主播", render: (row) => esc(row.nickname || row.host_name) + "<br><small>ID " + esc(row.host_user_id) + "</small>" },
       { label: "直播来源", render: (row) => ({ douyin: "抖音", xvlive: "XV Live", stripchat: "Stripchat" })[row.provider] || "未知" },
@@ -1306,7 +1310,7 @@
       hasMore: data.has_more,
       remote: { path: "/admin/api/live/rooms", cacheName: "live" }
     });
-    content.innerHTML = panel("直播间列表", "按直播来源、主播或房间标识查看状态", roomTable);
+    content.innerHTML = panel("直播间列表", "虚拟观众池：" + Number(data.audience_pool_size || 0).toLocaleString() + " 人", roomTable);
   }
 
   async function lotteryView(loadContext) {
@@ -3550,6 +3554,9 @@
     }
     if (action === "gift-create") return openGiftForm(null);
     if (action === "gift-edit") return openGiftForm(cached("gifts", id));
+    if (action === "live-audience-generate") {
+      return mutateAndRefresh("/admin/api/live/audience-pool", { method: "POST", body: {} }, "虚拟观众池已生成");
+    }
     if (action === "live-create") {
       return openLiveRoomForm(null);
     }

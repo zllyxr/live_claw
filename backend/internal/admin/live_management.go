@@ -14,6 +14,7 @@ import (
 	"github.com/zllyxr/live_claw/backend/internal/httpx"
 	"github.com/zllyxr/live_claw/backend/internal/idgen"
 	"github.com/zllyxr/live_claw/backend/internal/live"
+	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
 )
 
 var providerRoomIDPattern = regexp.MustCompile(`^[0-9A-Za-z_-]{3,128}$`)
@@ -74,7 +75,7 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(profile.avatar_url,''),COALESCE(profile.cover_url,''),
 		       COALESCE(profile.resolution,''),COALESCE(profile.stream_format,''),
 		       COALESCE(profile.verify_status,0),COALESCE(profile.last_resolve_status,0),
-		       COALESCE(profile.last_resolve_error,''),profile.last_resolved_at
+		       COALESCE(profile.last_resolve_error,''),profile.last_resolved_at, `+liveaudience.Counts+`
 		FROM live_rooms room
 		LEFT JOIN users user ON user.id=room.host_user_id
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -97,6 +98,7 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 		var id, hostUserID int64
 		var roomNo, hostName, hostUsername, title, category, provider, providerRoomID, providerPage string
 		var nickname, uniqueID, avatarURL, coverURL, resolution, streamFormat, resolveError string
+		var virtualViewers, realViewers int
 		var hostVirtual, statusValue, sortOrder, verifyStatus, resolveStatus int
 		var lastSeen, lastResolved sql.NullTime
 		var createdAt time.Time
@@ -104,7 +106,7 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 			&id, &roomNo, &hostUserID, &hostName, &hostUsername, &hostVirtual, &title, &category,
 			&provider, &providerRoomID, &providerPage, &statusValue, &sortOrder,
 			&lastSeen, &createdAt, &nickname, &uniqueID, &avatarURL, &coverURL,
-			&resolution, &streamFormat, &verifyStatus, &resolveStatus, &resolveError, &lastResolved,
+			&resolution, &streamFormat, &verifyStatus, &resolveStatus, &resolveError, &lastResolved, &virtualViewers, &realViewers,
 		); err != nil {
 			httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取直播间失败")
 			return
@@ -120,15 +122,21 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 			"avatar_url": avatarURL, "cover_url": coverURL, "resolution": resolution,
 			"stream_format": streamFormat, "verify_status": verifyStatus,
 			"last_resolve_status": resolveStatus, "last_resolve_error": resolveError,
-			"last_resolved_at": nullTime(lastResolved),
+			"last_resolved_at": nullTime(lastResolved), "virtual_viewers": virtualViewers, "real_viewers": realViewers,
 		})
 	}
 	if err = rows.Err(); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取直播间失败")
 		return
 	}
+	var poolSize int
+	if err = h.db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM live_audience_pool").Scan(&poolSize); err != nil {
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "读取观众池失败")
+		return
+	}
 	httpx.OK(w, httpx.RequestID(r.Context()), map[string]any{
-		"page": page, "page_size": pageSize, "total": total,
+		"audience_pool_size": poolSize,
+		"page":               page, "page_size": pageSize, "total": total,
 		"has_more": int64(page)*int64(pageSize) < total,
 		"items":    items, "provider": "douyin",
 	})
@@ -145,7 +153,7 @@ func (h *Handler) listLiveHosts(w http.ResponseWriter, r *http.Request) {
 	if err := h.db.QueryRowContext(r.Context(), `
 		SELECT COUNT(*)
 		FROM users app_user
-		WHERE app_user.status=1
+		WHERE app_user.status=1 AND NOT EXISTS(SELECT 1 FROM live_audience_pool a WHERE a.user_id=app_user.id)
 		  AND (?='' OR app_user.username LIKE ? OR app_user.nickname LIKE ?
 		       OR (? > 0 AND app_user.id=?))`,
 		queryArguments...,
@@ -164,7 +172,7 @@ func (h *Handler) listLiveHosts(w http.ResponseWriter, r *http.Request) {
 		  ON avatar.id=app_user.avatar_asset_id AND avatar.status=1
 		LEFT JOIN media_assets background
 		  ON background.id=app_user.background_asset_id AND background.status=1
-		WHERE app_user.status=1
+		WHERE app_user.status=1 AND NOT EXISTS(SELECT 1 FROM live_audience_pool a WHERE a.user_id=app_user.id)
 		  AND (?='' OR app_user.username LIKE ? OR app_user.nickname LIKE ?
 		       OR (? > 0 AND app_user.id=?))
 		ORDER BY app_user.is_virtual DESC,app_user.created_at DESC,app_user.id DESC
@@ -313,6 +321,12 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	liveRoomID, _ := result.LastInsertId()
+	if status == 1 {
+		if err = liveaudience.SyncRoom(r.Context(), tx, liveRoomID, true); err != nil {
+			httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "分配直播间观众失败")
+			return
+		}
+	}
 	if _, err = tx.ExecContext(r.Context(), `
 		INSERT INTO douyin_room_profiles
 			(live_room_id,nickname,unique_id,avatar_url,cover_url,resolution,stream_format,
@@ -493,6 +507,10 @@ func (h *Handler) updateLiveRoom(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusConflict, 409, "直播间已存在或参数冲突")
 		return
 	}
+	if err = liveaudience.SyncRoom(r.Context(), tx, roomID, request.Status == 1); err != nil {
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "更新直播间观众失败")
+		return
+	}
 	if err = syncLiveConversationOwner(
 		r.Context(), tx, roomID, roomNo, host.ID, host.title(), request.Status,
 	); err != nil {
@@ -587,7 +605,7 @@ func (h *Handler) enabledLiveHostWith(
 		  ON avatar.id=app_user.avatar_asset_id AND avatar.status=1
 		LEFT JOIN media_assets background
 		  ON background.id=app_user.background_asset_id AND background.status=1
-		WHERE app_user.id=? AND app_user.status=1`
+		WHERE app_user.id=? AND app_user.status=1 AND NOT EXISTS(SELECT 1 FROM live_audience_pool a WHERE a.user_id=app_user.id)`
 	if lock {
 		query += " FOR UPDATE"
 	}

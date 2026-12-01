@@ -1064,8 +1064,7 @@ export function getLiveUserListInfo(liveUid: string, stream: string, page = 1) {
       liveuid: liveUid,
       stream,
       p: page
-    },
-    { auth: false }
+    }
   );
 }
 

@@ -84,7 +84,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		       OR app_user.email LIKE ? OR app_user.nickname LIKE ?
 		       OR team.code LIKE ? OR team.name LIKE ?)
 		  AND (?=0 OR app_user.status=?)
-		ORDER BY app_user.created_at DESC,app_user.id DESC
+		ORDER BY app_user.is_virtual ASC,app_user.created_at DESC,app_user.id DESC
 		LIMIT ? OFFSET ?`
 	rows, err := h.db.QueryContext(r.Context(), query,
 		append(filterArguments, pageSize, (page-1)*pageSize)...,

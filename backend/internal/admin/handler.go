@@ -235,6 +235,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/api/live/gifts/{id}", h.requireAPI("live.write", true, h.saveGift))
 	mux.HandleFunc("GET /admin/api/live/rooms", h.requireAPI("live.rooms.read", false, h.listLiveRooms))
 	mux.HandleFunc("GET /admin/api/live/hosts", h.requireAPI("live.rooms.write", false, h.listLiveHosts))
+	mux.HandleFunc("POST /admin/api/live/audience-pool", h.requireAPI("live.write", true, h.generateLiveAudience))
 	mux.HandleFunc("POST /admin/api/live/rooms", h.requireAPI("live.rooms.write", true, h.createLiveRoom))
 	mux.HandleFunc("POST /admin/api/live/rooms/{id}", h.requireAPI("live.rooms.write", true, h.updateLiveRoom))
 	mux.HandleFunc("GET /admin/api/lottery/catalog", h.requireAPI("lottery.read", false, h.listLotteryCatalog))

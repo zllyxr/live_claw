@@ -113,6 +113,8 @@ const messages = {
     "coinAmount": "{amount} Tiền xu",
     "noGifts": "Không có quà tặng",
     "give": "Gửi",
+    "virtualViewer": "Khán giả ảo",
+    "virtualCount": "{count} khán giả ảo",
     "userContribution": "ID: {id} · Đóng góp {value}",
     "manage": "Quản lý",
     "noOnlineUsers": "Không có người dùng trực tuyến",

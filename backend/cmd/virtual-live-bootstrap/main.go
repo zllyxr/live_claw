@@ -32,6 +32,7 @@ import (
 	"github.com/zllyxr/live_claw/backend/internal/database"
 	"github.com/zllyxr/live_claw/backend/internal/idgen"
 	"github.com/zllyxr/live_claw/backend/internal/live"
+	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
 	"github.com/zllyxr/live_claw/backend/internal/storage"
 )
 
@@ -194,7 +195,20 @@ func run(opts options, logger *slog.Logger) error {
 
 	source, err := live.New(db, nil, cfg.PublicURL).Resolve(ctx, host.ID, roomNo, true)
 	if err != nil {
-		_, _ = db.ExecContext(ctx, "UPDATE live_rooms SET status=0 WHERE id=?", liveRoomID)
+		tx, closeErr := db.BeginTx(ctx, nil)
+		if closeErr != nil {
+			return closeErr
+		}
+		defer tx.Rollback()
+		if _, closeErr = tx.ExecContext(ctx, "UPDATE live_rooms SET status=0 WHERE id=?", liveRoomID); closeErr != nil {
+			return closeErr
+		}
+		if closeErr = liveaudience.SyncRoom(ctx, tx, liveRoomID, false); closeErr != nil {
+			return closeErr
+		}
+		if closeErr = tx.Commit(); closeErr != nil {
+			return closeErr
+		}
 		return fmt.Errorf("Douyin room cannot be relayed and was left offline: %w", err)
 	}
 	result.Resolution = source.Resolution
@@ -431,6 +445,9 @@ func ensureLiveRoom(
 		liveRoomID, host.Nickname, hostAvatar.publicURL, hostAvatar.publicURL,
 	); err != nil {
 		return 0, "", fmt.Errorf("save Douyin room profile: %w", err)
+	}
+	if err = liveaudience.SyncRoom(ctx, tx, liveRoomID, true); err != nil {
+		return 0, "", err
 	}
 	if err = tx.QueryRowContext(ctx, "SELECT room_no FROM live_rooms WHERE id=?", liveRoomID).Scan(&roomNo); err != nil {
 		return 0, "", err
