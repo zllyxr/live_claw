@@ -53,16 +53,20 @@ func replaceAudiencePhotos(ctx context.Context, db *sql.DB, ids []int64) (int64,
 	if len(ids) == 0 {
 		return 0, fmt.Errorf("no audience photos supplied")
 	}
-	catalogue, err := json.Marshal(ids)
+	// Expand the catalogue by seat so MySQL can use both primary keys during the update.
+	bySeat := make([]int64, liveaudience.PoolSize)
+	for i := range bySeat {
+		bySeat[i] = ids[i%len(ids)]
+	}
+	catalogue, err := json.Marshal(bySeat)
 	if err != nil {
 		return 0, err
 	}
-	result, err := db.ExecContext(ctx, `UPDATE live_audience_pool p
-		JOIN users u ON u.id=p.user_id
-		JOIN JSON_TABLE(?, '$[*]' COLUMNS(seq FOR ORDINALITY, id BIGINT PATH '$')) photo
-		  ON photo.seq=1+MOD(p.seat-1,?)
+	result, err := db.ExecContext(ctx, `UPDATE JSON_TABLE(?, '$[*]' COLUMNS(seat FOR ORDINALITY, id BIGINT PATH '$')) photo
+		STRAIGHT_JOIN live_audience_pool p ON p.seat=photo.seat
+		STRAIGHT_JOIN users u ON u.id=p.user_id
 		SET u.avatar_asset_id=photo.id
-		WHERE u.is_virtual=1 AND u.avatar_asset_id<>photo.id`, string(catalogue), len(ids))
+		WHERE u.is_virtual=1 AND u.avatar_asset_id<>photo.id`, string(catalogue))
 	if err != nil {
 		return 0, err
 	}
