@@ -61,6 +61,7 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 			"DELETE FROM live_rooms WHERE room_no IN ('qa_first','qa_second')",
 			"DELETE FROM live_audience_pool",
 			"DELETE FROM users WHERE username IN ('first','second','third') OR (is_virtual=1 AND password_hash='!live-audience')",
+			"DELETE FROM media_assets WHERE bucket='claw-public' AND object_key IN ('audience/avatars/qa-1.jpg','audience/avatars/qa-2.jpg')",
 			"DELETE FROM audit_logs WHERE action='live.audience.generate'",
 		} {
 			if _, e := db.Exec(q); e != nil {
@@ -68,6 +69,10 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 			}
 		}
 	})
+	for _, key := range []string{"qa-1.jpg", "qa-2.jpg"} {
+		exec(`INSERT INTO media_assets(bucket,object_key,media_type,mime_type,size_bytes,width,height,sha256)
+  VALUES('claw-public',?,'image','image/jpeg',8,2,2,REPEAT('0',64))`, liveaudience.AvatarPrefix+key)
+	}
 	host := exec("INSERT INTO users(username,password_hash) VALUES('first','disabled')")
 	host2 := exec("INSERT INTO users(username,password_hash) VALUES('second','disabled')")
 	viewer := exec("INSERT INTO users(username,password_hash) VALUES('third','disabled')")
@@ -93,6 +98,12 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 	if count("SELECT COUNT(*) FROM live_audience_pool") != 10000 || count("SELECT COUNT(*) FROM audit_logs WHERE action='live.audience.generate'") != 1 {
 		t.Fatal("duplicate generation or incomplete pool")
 	}
+	if count("SELECT COUNT(*) FROM live_audience_pool p JOIN users u ON u.id=p.user_id WHERE u.avatar_asset_id>0") != 10000 {
+		t.Fatal("generated viewer missing a photo")
+	}
+	if n, err := liveaudience.AssignMissingAvatars(ctx, db); err != nil || n != 0 {
+		t.Fatalf("repeat photo assignment: %d, %v", n, err)
+	}
 	if err := liveaudience.Reconcile(ctx, runtime); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +127,9 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 			id := u["id"].(string)
 			if ids[id] || u["is_virtual"] != true {
 				t.Fatal("duplicate or non-virtual assignment")
+			}
+			if u["avatar"] == "" || u["avatar_thumb"] != u["avatar"] {
+				t.Fatal("missing viewer photo in room roster")
 			}
 			ids[id] = true
 		}

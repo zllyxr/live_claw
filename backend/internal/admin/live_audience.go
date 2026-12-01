@@ -14,7 +14,7 @@ import (
 func (h *Handler) generateLiveAudience(w http.ResponseWriter, r *http.Request) {
 	if err := h.ensureLiveAudience(r); err != nil {
 		slog.Error("initialize live audience", "error", err)
-		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "生成虚拟观众失败")
+		httpx.Error(w, httpx.RequestID(r.Context()), 500, 500, "生成观众账号失败")
 		return
 	}
 	if err := liveaudience.Reconcile(r.Context(), h.db); err != nil {
@@ -68,6 +68,9 @@ func (h *Handler) ensureLiveAudience(r *http.Request) error {
 	}
 	if n != liveaudience.PoolSize {
 		return fmt.Errorf("unexpected audience size %d", n)
+	}
+	if _, err = liveaudience.AssignMissingAvatars(ctx, tx); err != nil {
+		return err
 	}
 	if err = auditAdmin(ctx, tx, r, "live.audience.generate", "live_audience_pool", 1, nil, map[string]int{"created": liveaudience.PoolSize}); err != nil {
 		return err

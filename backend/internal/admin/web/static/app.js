@@ -1282,10 +1282,10 @@
         '<button class="layui-btn" data-action="live-create">新增直播间</button>');
     }
     if (has("live.write") && !data.audience_pool_size) {
-      actions.insertAdjacentHTML("beforeend", '<button class="layui-btn" data-action="live-audience-generate">生成 1 万个虚拟观众</button>');
+      actions.insertAdjacentHTML("beforeend", '<button class="layui-btn" data-action="live-audience-generate">生成 1 万个观众账号</button>');
     }
     const roomTable = table([
-      { label: "观众（真实 / 虚拟）", render: row => esc(row.real_viewers) + " / " + esc(row.virtual_viewers) },
+      { label: "观众（进房 / 分配）", render: row => esc(row.real_viewers) + " / " + esc(row.virtual_viewers) },
       { label: "直播间", render: (row) => "<strong>" + esc(row.title) + "</strong><br><small>" + esc(row.room_no) + "</small>", className: "wrap" },
       { label: "主播", render: (row) => esc(row.nickname || row.host_name) + "<br><small>ID " + esc(row.host_user_id) + "</small>" },
       { label: "直播来源", render: (row) => ({ douyin: "抖音", xvlive: "XV Live", stripchat: "Stripchat" })[row.provider] || "未知" },
@@ -1310,7 +1310,7 @@
       hasMore: data.has_more,
       remote: { path: "/admin/api/live/rooms", cacheName: "live" }
     });
-    content.innerHTML = panel("直播间列表", "虚拟观众池：" + Number(data.audience_pool_size || 0).toLocaleString() + " 人", roomTable);
+    content.innerHTML = panel("直播间列表", "观众账号：" + Number(data.audience_pool_size || 0).toLocaleString() + " 人", roomTable);
   }
 
   async function lotteryView(loadContext) {
@@ -1457,7 +1457,7 @@
     ], [sync]);
     content.innerHTML = sectionBody("sports", activeSection, {
       matches: panel("体育赛事", "后台维护赛事、封盘、赛果和结算状态", matchTable),
-      sync: panel("体育数据同步", "未配置 V2_SPORTS_API_KEY 时不会生成模拟赛事或赔率", syncTable)
+      sync: panel("体育数据同步", "配置体育数据源后可同步赛事和赔率", syncTable)
     });
   }
 
@@ -2367,8 +2367,7 @@
       nickname: String(room.nickname || room.host_name || ""),
       avatar_url: String(room.avatar_url || ""),
       cover_url: String(room.cover_url || ""),
-      title: String((room.nickname || room.host_name || "") + "的直播间"),
-      is_virtual: Boolean(room.host_is_virtual)
+      title: String((room.nickname || room.host_name || "") + "的直播间")
     } : null;
     let searchTimer;
     let requestSerial = 0;
@@ -2450,9 +2449,7 @@
           '" data-host-id="' + esc(host.id) + '" aria-pressed="' + (active ? "true" : "false") + '">' +
           '<span class="live-host-avatar">' + hostAvatar(host) + '</span><span class="live-host-copy">' +
           '<span class="live-host-name">' + esc(host.nickname || host.username) + "</span>" +
-          '<span class="live-host-meta">@' + esc(host.username) + " · ID " + esc(host.id) + "</span></span>" +
-          '<span class="tag ' + (host.is_virtual ? "ok" : "") + '">' +
-          (host.is_virtual ? "虚拟主播" : "真实用户") + "</span></button>";
+          '<span class="live-host-meta">@' + esc(host.username) + " · ID " + esc(host.id) + "</span></span></button>";
       }).join("");
       const total = Number(data.total || hosts.length);
       target.insertAdjacentHTML("beforeend", '<span class="live-host-count">共 ' +
@@ -3555,7 +3552,7 @@
     if (action === "gift-create") return openGiftForm(null);
     if (action === "gift-edit") return openGiftForm(cached("gifts", id));
     if (action === "live-audience-generate") {
-      return mutateAndRefresh("/admin/api/live/audience-pool", { method: "POST", body: {} }, "虚拟观众池已生成");
+      return mutateAndRefresh("/admin/api/live/audience-pool", { method: "POST", body: {} }, "观众账号已生成");
     }
     if (action === "live-create") {
       return openLiveRoomForm(null);

@@ -44,11 +44,12 @@ const (
 var roomIDPattern = regexp.MustCompile(`^[0-9]{5,128}$`)
 
 type options struct {
-	avatarsDir string
-	target     int
-	roomID     string
-	title      string
-	category   string
+	audienceAvatars bool
+	avatarsDir      string
+	target          int
+	roomID          string
+	title           string
+	category        string
 }
 
 type avatar struct {
@@ -61,8 +62,6 @@ type avatar struct {
 	height    int
 	data      []byte
 	publicURL string
-	assetID   int64
-	uploaded  bool
 }
 
 type userResult struct {
@@ -99,6 +98,7 @@ func main() {
 
 func parseOptions() options {
 	var opts options
+	flag.BoolVar(&opts.audienceAvatars, "audience-avatars", false, "import the avatar directory and assign photos to room audience accounts")
 	flag.StringVar(&opts.avatarsDir, "avatars", "../女生", "directory containing female avatar images")
 	flag.IntVar(&opts.target, "target-users", defaultTargetUsers, "target number of virtual live users")
 	flag.StringVar(&opts.roomID, "room-id", "", "Douyin live room ID")
@@ -113,24 +113,29 @@ func parseOptions() options {
 }
 
 func run(opts options, logger *slog.Logger) error {
-	if opts.target < 1 || opts.target > 1000 {
-		return errors.New("target-users must be between 1 and 1000")
-	}
-	if !roomIDPattern.MatchString(opts.roomID) {
-		return errors.New("room-id must be a numeric Douyin room ID")
-	}
-	if opts.title == "" {
-		opts.title = "轻松聊聊天"
-	}
-	if len(opts.title) > 300 || len(opts.category) > 60 {
-		return errors.New("live room title or category is too long")
-	}
+	if !opts.audienceAvatars {
+		if opts.target < 1 || opts.target > 1000 {
+			return errors.New("target-users must be between 1 and 1000")
+		}
+		if !roomIDPattern.MatchString(opts.roomID) {
+			return errors.New("room-id must be a numeric Douyin room ID")
+		}
+		if opts.title == "" {
+			opts.title = "轻松聊聊天"
+		}
+		if len(opts.title) > 300 || len(opts.category) > 60 {
+			return errors.New("live room title or category is too long")
+		}
 
+	}
 	paths, err := avatarFiles(opts.avatarsDir)
 	if err != nil {
 		return err
 	}
-	if len(paths) < opts.target {
+	if len(paths) == 0 {
+		return errors.New("no avatar images found")
+	}
+	if !opts.audienceAvatars && len(paths) < opts.target {
 		return fmt.Errorf("only %d usable avatars found, need %d", len(paths), opts.target)
 	}
 	logger.Info("avatar pool ready", "files", len(paths), "target_users", opts.target)
@@ -151,6 +156,9 @@ func run(opts options, logger *slog.Logger) error {
 		return fmt.Errorf("connect media storage: %w", err)
 	}
 
+	if opts.audienceAvatars {
+		return importAudienceAvatars(ctx, db, objects, paths, logger)
+	}
 	passwordHash, err := inaccessiblePasswordHash()
 	if err != nil {
 		return err
@@ -160,7 +168,7 @@ func run(opts options, logger *slog.Logger) error {
 	var hostAvatar avatar
 	for index, path := range paths[:opts.target] {
 		sequence := index + 1
-		item, loadErr := loadAvatar(path, cfg.MediaBaseURL)
+		item, loadErr := loadAvatar(path, cfg.MediaBaseURL, "virtual-avatars/girls/")
 		if loadErr != nil {
 			return fmt.Errorf("load avatar %s: %w", filepath.Base(path), loadErr)
 		}
@@ -250,7 +258,7 @@ func avatarFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-func loadAvatar(path, mediaBaseURL string) (avatar, error) {
+func loadAvatar(path, mediaBaseURL, prefix string) (avatar, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return avatar{}, err
@@ -274,12 +282,57 @@ func loadAvatar(path, mediaBaseURL string) (avatar, error) {
 	}
 	digest := sha256.Sum256(data)
 	encodedDigest := hex.EncodeToString(digest[:])
-	objectKey := "virtual-avatars/girls/" + encodedDigest + extension
+	objectKey := prefix + encodedDigest + extension
 	return avatar{
 		path: path, objectKey: objectKey, mimeType: mimeType, sha256: encodedDigest,
 		size: int64(len(data)), width: dimensions.Width, height: dimensions.Height,
 		data: data, publicURL: strings.TrimRight(mediaBaseURL, "/") + "/" + objectKey,
 	}, nil
+}
+
+func ensureAvatarAsset(ctx context.Context, db *sql.DB, objects *storage.Service, item *avatar) (int64, error) {
+	var assetID int64
+	err := db.QueryRowContext(ctx, `
+		SELECT id FROM media_assets
+		WHERE bucket=? AND object_key=? AND status=1`,
+		storage.PublicBucket, item.objectKey,
+	).Scan(&assetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err = objects.PutObject(
+			ctx, storage.PublicBucket, item.objectKey, bytes.NewReader(item.data),
+			item.size, item.mimeType,
+		); err != nil {
+			return 0, err
+		}
+		result, insertErr := db.ExecContext(ctx, `
+			INSERT INTO media_assets
+				(owner_user_id,bucket,object_key,media_type,mime_type,size_bytes,width,height,sha256,status)
+			VALUES(0,?,?,'image',?,?,?,?,?,1)`,
+			storage.PublicBucket, item.objectKey, item.mimeType, item.size,
+			item.width, item.height, item.sha256,
+		)
+		if insertErr != nil {
+			var mysqlErr *mysqlDriver.MySQLError
+			if !errors.As(insertErr, &mysqlErr) || mysqlErr.Number != 1062 {
+				return 0, insertErr
+			}
+			if err = db.QueryRowContext(ctx, `
+				SELECT id FROM media_assets WHERE bucket=? AND object_key=? AND status=1`,
+				storage.PublicBucket, item.objectKey,
+			).Scan(&assetID); err != nil {
+				return 0, err
+			}
+		} else {
+			assetID, err = result.LastInsertId()
+			if err != nil {
+				return 0, err
+			}
+		}
+	} else if err != nil {
+		return 0, err
+	}
+	return assetID, nil
+
 }
 
 func ensureVirtualUser(
@@ -307,48 +360,10 @@ func ensureVirtualUser(
 		return userResult{}, fmt.Errorf("reserved username %s belongs to a non-virtual account", username)
 	}
 
-	var assetID int64
-	err = db.QueryRowContext(ctx, `
-		SELECT id FROM media_assets
-		WHERE bucket=? AND object_key=? AND status=1`,
-		storage.PublicBucket, item.objectKey,
-	).Scan(&assetID)
-	if errors.Is(err, sql.ErrNoRows) {
-		if err = objects.PutObject(
-			ctx, storage.PublicBucket, item.objectKey, bytes.NewReader(item.data),
-			item.size, item.mimeType,
-		); err != nil {
-			return userResult{}, err
-		}
-		item.uploaded = true
-		result, insertErr := db.ExecContext(ctx, `
-			INSERT INTO media_assets
-				(owner_user_id,bucket,object_key,media_type,mime_type,size_bytes,width,height,sha256,status)
-			VALUES(0,?,?,'image',?,?,?,?,?,1)`,
-			storage.PublicBucket, item.objectKey, item.mimeType, item.size,
-			item.width, item.height, item.sha256,
-		)
-		if insertErr != nil {
-			var mysqlErr *mysqlDriver.MySQLError
-			if !errors.As(insertErr, &mysqlErr) || mysqlErr.Number != 1062 {
-				return userResult{}, insertErr
-			}
-			if err = db.QueryRowContext(ctx, `
-				SELECT id FROM media_assets WHERE bucket=? AND object_key=? AND status=1`,
-				storage.PublicBucket, item.objectKey,
-			).Scan(&assetID); err != nil {
-				return userResult{}, err
-			}
-		} else {
-			assetID, err = result.LastInsertId()
-			if err != nil {
-				return userResult{}, err
-			}
-		}
-	} else if err != nil {
+	assetID, err := ensureAvatarAsset(ctx, db, objects, item)
+	if err != nil {
 		return userResult{}, err
 	}
-	item.assetID = assetID
 
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {

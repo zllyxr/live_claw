@@ -279,7 +279,7 @@
           <view class="live-cover">
             <SafeImage :src="coverOf(room)" :fallback="coverFallback(room)" mode="aspectFill" />
             <view class="live-status">{{ t("home.live") }}</view>
-            <view class="live-count">{{ t("home.people", { count: displayCount(room.nums || room.hotvotes) }) }}<text v-if="room.virtual_count"> · {{ t("live.virtualCount", { count: room.virtual_count }) }}</text></view>
+            <view class="live-count">{{ t("home.people", { count: displayCount(room.nums || room.hotvotes) }) }}</view>
             <view class="live-copy">
               <text>{{ room.title || t("home.defaultRoom") }}</text>
               <text>{{ anchorName(room) || t("home.host") }}</text>
