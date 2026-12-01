@@ -72,8 +72,15 @@ func TestStripchatNamedPlayer(t *testing.T) {
 				return
 			}
 			u, err := url.Parse(src.URL)
-			if err != nil || u.Scheme != "https" || u.Host != "creative.rmhfrtnd.com" || u.Path != "/widgets/Player" || u.Query().Get("modelName") != tc.model || u.Query().Get("strict") != "1" || u.Query().Get("autoplay") != "playButton" || src.Format != "stripchat-player" || src.Delivery != "direct" {
+			if err != nil || u.Scheme != "https" || u.Host != "creative.rmhfrtnd.com" || u.Path != "/widgets/Player" || src.Format != "stripchat-player" || src.Delivery != "direct" {
 				t.Fatalf("unexpected player %#v", src)
+			}
+			q := u.Query()
+			if q.Get("modelName") != tc.model || q.Get("strict") != "1" {
+				t.Fatalf("unexpected broadcaster in %s", u)
+			}
+			if q.Get("autoplay") != "all" || q.Get("muted") != "1" || q.Get("volumeControl") != "1" {
+				t.Fatalf("expected muted autoplay with volume control in %s", u)
 			}
 		})
 	}

@@ -85,7 +85,7 @@ func (s *Service) stripchatPlayer(ctx context.Context, roomID string) (Source, e
 		return Source{}, ErrSourceUnavailable
 	}
 	player := url.URL{Scheme: "https", Host: "creative.rmhfrtnd.com", Path: "/widgets/Player"}
-	player.RawQuery = url.Values{"modelName": {m.Username}, "strict": {"1"}, "autoplay": {"playButton"}, "muted": {"1"}, "volumeControl": {"1"}}.Encode()
+	player.RawQuery = url.Values{"modelName": {m.Username}, "strict": {"1"}, "autoplay": {"all"}, "muted": {"1"}, "volumeControl": {"1"}}.Encode()
 	return Source{Provider: Stripchat, RoomID: m.Username, RoomPage: "https://zh.stripchat.com/" + m.Username,
 		URL: player.String(), Format: "stripchat-player", Delivery: "direct", CacheSeconds: 30}, nil
 }
