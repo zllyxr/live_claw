@@ -532,11 +532,17 @@ export function deleteCashAccount(id: string | number) {
   return request("User.delUserAccount", { id });
 }
 
-export function submitCash(accountId: string | number, cashVote: string | number) {
+export function setWithdrawPin(newPin: string, proof: { login_password: string } | { old_pin: string }) {
+  return request("User.setWithdrawPin", { new_pin: newPin, ...proof }, { retry: 0 });
+}
+
+export function submitCash(accountId: string | number, cashVote: string, tradePin: string, traceId: string) {
   return request("User.setCash", {
     accountid: accountId,
-    cashvote: cashVote
-  });
+    cashvote: cashVote,
+    trade_pin: tradePin,
+    client_trace_id: traceId
+  }, { retry: 0 });
 }
 
 export function getDailyTasks(liveUid = "0", isLive = 0) {

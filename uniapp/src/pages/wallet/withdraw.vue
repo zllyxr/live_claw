@@ -6,6 +6,27 @@
       <text>{{ profit?.tips || t("commerce.withdraw.rulesHint") }}</text>
     </view>
 
+    <view v-if="profit" class="cash-card card">
+      <view class="pin-heading">
+        <text class="cash-title">{{ t("commerce.withdraw.pinTitle") }}</text>
+        <button v-if="hasPin" class="pin-action" :disabled="savingPin" @tap="togglePinEditor">
+          {{ t(editingPin ? "commerce.common.collapse" : "commerce.withdraw.changePin") }}
+        </button>
+      </view>
+      <template v-if="!hasPin || editingPin">
+        <WithdrawalPinInput v-if="hasPin" v-model="oldPin" :disabled="savingPin" :label="t('commerce.withdraw.oldPin')" />
+        <label v-else class="login-proof">
+          <text>{{ t("commerce.withdraw.loginProof") }}</text>
+          <input v-model="loginProof" class="input" password :disabled="savingPin" autocomplete="current-password" />
+        </label>
+        <WithdrawalPinInput v-model="newPin" :disabled="savingPin" :label="t('commerce.withdraw.newPin')" />
+        <WithdrawalPinInput v-model="confirmPin" :disabled="savingPin" :label="t('commerce.withdraw.confirmPin')" />
+        <button class="primary-button compact" :disabled="!canSavePin" @tap="savePin">
+          {{ t(savingPin ? "commerce.common.saving" : "commerce.withdraw.savePin") }}
+        </button>
+      </template>
+    </view>
+
     <view class="section-head">
       <text>{{ t("commerce.withdraw.accounts") }}</text>
       <button @tap="showAccountForm = !showAccountForm">{{ showAccountForm ? t("commerce.common.collapse") : t("commerce.common.add") }}</button>
@@ -52,7 +73,8 @@
     <view class="cash-card card">
       <text class="cash-title">{{ t("commerce.withdraw.amount") }}</text>
       <input v-model.trim="amount" class="amount-input" type="number" :placeholder="t('commerce.withdraw.amountPlaceholder')" />
-      <button class="primary-button submit" :disabled="submitting || !selectedAccountId || !amount" @tap="submit">
+      <WithdrawalPinInput v-if="hasPin && !editingPin" v-model="withdrawPin" :disabled="submitting" :label="t('commerce.withdraw.enterPin')" />
+      <button class="primary-button submit" :disabled="!canSubmit" @tap="submit">
         {{ submitting ? t("commerce.common.submitting") : t("commerce.withdraw.submitRequest") }}
       </button>
       <button class="ghost-button detail-link" @tap="openCashRecord">{{ t("commerce.withdraw.records") }}</button>
@@ -62,9 +84,11 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { onPullDownRefresh, onShow } from "@dcloudio/uni-app";
+import { onHide, onPullDownRefresh, onShow } from "@dcloudio/uni-app";
+import WithdrawalPinInput from "@/components/WithdrawalPinInput.vue";
+import { getSession } from "@/utils/session";
 import EmptyState from "@/components/EmptyState.vue";
-import { addCashAccount, deleteCashAccount, getCashAccounts, getProfit, submitCash } from "@/api/services";
+import { addCashAccount, deleteCashAccount, getCashAccounts, getProfit, submitCash, setWithdrawPin, createPaymentTraceId } from "@/api/services";
 import type { CashAccount } from "@/types/api";
 import { useI18n } from "@/i18n";
 
@@ -82,6 +106,50 @@ const accountTypeIndex = ref(0);
 const accountNo = ref("");
 const accountName = ref("");
 const accountBank = ref("");
+
+const editingPin = ref(false);
+const savingPin = ref(false);
+const loginProof = ref("");
+const oldPin = ref("");
+const newPin = ref("");
+const confirmPin = ref("");
+const withdrawPin = ref("");
+const hasPin = computed(() => profit.value?.has_withdraw_pin === true);
+const canSavePin = computed(() => !savingPin.value && newPin.value.length === 6 && confirmPin.value.length === 6 &&
+  (hasPin.value ? oldPin.value.length === 6 : Boolean(loginProof.value)));
+const canSubmit = computed(() => hasPin.value && !editingPin.value && !submitting.value && selectedAccountId.value &&
+  /^[1-9][0-9]*$/.test(amount.value) && withdrawPin.value.length === 6);
+
+function clearSecrets() {
+  loginProof.value = oldPin.value = newPin.value = confirmPin.value = withdrawPin.value = "";
+}
+
+function togglePinEditor() {
+  clearSecrets();
+  editingPin.value = !editingPin.value;
+}
+
+async function savePin() {
+  if (!canSavePin.value) return;
+  if (newPin.value !== confirmPin.value) {
+    confirmPin.value = "";
+    uni.showToast({ title: t("commerce.withdraw.pinMismatch"), icon: "none" });
+    return;
+  }
+  savingPin.value = true;
+  try {
+    await setWithdrawPin(newPin.value, hasPin.value ? { old_pin: oldPin.value } : { login_password: loginProof.value });
+    profit.value = { ...profit.value, has_withdraw_pin: true };
+    editingPin.value = false;
+    uni.showToast({ title: t("commerce.withdraw.pinSaved"), icon: "none" });
+  } catch (error: any) {
+    uni.showToast({ title: error?.message || t("commerce.common.saveFailed"), icon: "none" });
+    void load();
+  } finally {
+    clearSecrets();
+    savingPin.value = false;
+  }
+}
 
 const accountTypes = [1, 2, 3, 4];
 const accountTypeNames = computed(() => [
@@ -107,8 +175,8 @@ async function load() {
     const [profitData, accountList] = await Promise.all([getProfit(), getCashAccounts()]);
     profit.value = profitData;
     accounts.value = accountList;
-    if (!selectedAccountId.value && accountList[0]?.id) {
-      selectedAccountId.value = accountList[0].id;
+    if (!accountList.some(account => String(account.id) === String(selectedAccountId.value))) {
+      selectedAccountId.value = accountList[0]?.id || "";
     }
   } catch (error: any) {
     uni.showToast({ title: error?.message || t("commerce.withdraw.loadFailed"), icon: "none" });
@@ -171,18 +239,26 @@ function removeAccount(account: CashAccount) {
 }
 
 async function submit() {
-  if (!selectedAccountId.value || !amount.value || submitting.value) {
+  if (!canSubmit.value) {
     return;
   }
   submitting.value = true;
   try {
-    const res = await submitCash(selectedAccountId.value, amount.value);
+    const key = "withdraw.attempt." + getSession().uid;
+    const account = String(selectedAccountId.value);
+    const previous = uni.getStorageSync(key);
+    const traceId = previous?.account === account && previous.amount === amount.value && previous.traceId
+      ? previous.traceId : createPaymentTraceId();
+    uni.setStorageSync(key, { account, amount: amount.value, traceId });
+    const res = await submitCash(account, amount.value, withdrawPin.value, traceId);
+    uni.removeStorageSync(key);
     amount.value = "";
     uni.showToast({ title: res.msg || t("commerce.withdraw.requestSubmitted"), icon: "none" });
     void load();
   } catch (error: any) {
     uni.showToast({ title: error?.message || t("commerce.withdraw.failed"), icon: "none" });
   } finally {
+    withdrawPin.value = "";
     submitting.value = false;
   }
 }
@@ -195,6 +271,8 @@ onShow(() => {
   uni.setNavigationBarTitle({ title: t("commerce.withdraw.navigationTitle") });
   void load();
 });
+
+onHide(clearSecrets);
 
 onPullDownRefresh(() => {
   void load();
@@ -343,6 +421,10 @@ onPullDownRefresh(() => {
   font-size: 28rpx;
 }
 
+.pin-heading { display: flex; align-items: center; justify-content: space-between; }
+.pin-action { margin: 0; color: var(--brand); background: transparent; font-size: 26rpx; }
+.login-proof { display: block; margin-top: 24rpx; font-size: 26rpx; }
+.login-proof .input { margin-top: 12rpx; }
 .cash-title {
   display: block;
   color: var(--ink);

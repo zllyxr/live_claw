@@ -303,6 +303,20 @@ func (s *Service) ApplyTx(ctx context.Context, tx *sql.Tx, request ApplyRequest)
 // PlaceHold atomically moves coins from available to frozen. Repeating the
 // same business key returns the original hold without moving funds twice.
 func (s *Service) PlaceHold(ctx context.Context, request HoldRequest) (Hold, error) {
+	var hold Hold
+	_, err := s.withTx(ctx, func(tx *sql.Tx) (Entry, error) {
+		var err error
+		hold, err = s.PlaceHoldTx(ctx, tx, request)
+		return Entry{}, err
+	})
+	if err != nil {
+		return Hold{}, err
+	}
+	return hold, nil
+}
+
+// PlaceHoldTx freezes funds in the same transaction as the caller's order.
+func (s *Service) PlaceHoldTx(ctx context.Context, tx *sql.Tx, request HoldRequest) (Hold, error) {
 	if err := validateBusiness(request.UserID, request.BusinessType, request.BusinessID); err != nil {
 		return Hold{}, err
 	}
@@ -312,60 +326,59 @@ func (s *Service) PlaceHold(ctx context.Context, request HoldRequest) (Hold, err
 	if request.ExpiresAt.IsZero() {
 		request.ExpiresAt = s.now().Add(30 * time.Minute)
 	}
-	var result Hold
-	_, err := s.withTx(ctx, func(tx *sql.Tx) (Entry, error) {
-		account, err := lockAccount(ctx, tx, request.UserID)
-		if err != nil {
-			return Entry{}, err
+	account, err := lockAccount(ctx, tx, request.UserID)
+	if err != nil {
+		return Hold{}, err
+	}
+	existing, found, err := findHoldByBusiness(ctx, tx, request.BusinessType, request.BusinessID, request.UserID, true)
+	if err != nil {
+		return Hold{}, err
+	}
+	if found {
+		if existing.Amount != request.Amount {
+			return Hold{}, ErrIdempotencyReuse
 		}
-		existing, found, err := findHoldByBusiness(ctx, tx, request.BusinessType, request.BusinessID, request.UserID, true)
-		if err != nil {
-			return Entry{}, err
-		}
-		if found {
-			if existing.Amount != request.Amount {
-				return Entry{}, ErrIdempotencyReuse
-			}
-			result = existing
-			return Entry{}, nil
-		}
-		if account.Available < request.Amount {
-			return Entry{}, ErrInsufficientFunds
-		}
-		if account.Frozen > math.MaxInt64-request.Amount {
-			return Entry{}, errors.New("wallet frozen balance would overflow")
-		}
-		holdNo, err := idgen.New()
-		if err != nil {
-			return Entry{}, err
-		}
-		account.Available -= request.Amount
-		account.Frozen += request.Amount
-		account.Version++
-		if _, err = tx.ExecContext(ctx, `
-			UPDATE wallet_accounts
-			SET available=?,frozen=?,version=? WHERE id=?`,
-			account.Available, account.Frozen, account.Version, account.ID,
-		); err != nil {
-			return Entry{}, fmt.Errorf("freeze wallet funds: %w", err)
-		}
-		if _, err = tx.ExecContext(ctx, `
-			INSERT INTO wallet_holds
-				(hold_no,account_id,user_id,business_type,business_id,amount,status,expires_at)
-			VALUES(?,?,?,?,?,?,0,?)`,
-			holdNo, account.ID, request.UserID, request.BusinessType, request.BusinessID, request.Amount, request.ExpiresAt,
-		); err != nil {
-			return Entry{}, fmt.Errorf("insert wallet hold: %w", err)
-		}
-		result = Hold{
-			HoldNo: holdNo, UserID: request.UserID, Amount: request.Amount, Status: 0,
-			BusinessType: request.BusinessType, BusinessID: request.BusinessID, ExpiresAt: request.ExpiresAt,
-		}
-		return insertEntry(ctx, tx, account, -request.Amount, request.Amount,
-			"hold_create/"+request.BusinessType, request.BusinessID, request.Description, request.Metadata,
-			request.GameCode, request.VenueCode, request.TableNo, request.RoundNo)
-	})
-	return result, err
+		return existing, nil
+	}
+	if account.Available < request.Amount {
+		return Hold{}, ErrInsufficientFunds
+	}
+	if account.Frozen > math.MaxInt64-request.Amount {
+		return Hold{}, errors.New("wallet frozen balance would overflow")
+	}
+	holdNo, err := idgen.New()
+	if err != nil {
+		return Hold{}, err
+	}
+	account.Available -= request.Amount
+	account.Frozen += request.Amount
+	account.Version++
+	if _, err = tx.ExecContext(ctx, `
+		UPDATE wallet_accounts
+		SET available=?,frozen=?,version=? WHERE id=?`,
+		account.Available, account.Frozen, account.Version, account.ID,
+	); err != nil {
+		return Hold{}, fmt.Errorf("freeze wallet funds: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `
+		INSERT INTO wallet_holds
+			(hold_no,account_id,user_id,business_type,business_id,amount,status,expires_at)
+		VALUES(?,?,?,?,?,?,0,?)`,
+		holdNo, account.ID, request.UserID, request.BusinessType, request.BusinessID, request.Amount, request.ExpiresAt,
+	); err != nil {
+		return Hold{}, fmt.Errorf("insert wallet hold: %w", err)
+	}
+	result := Hold{
+		HoldNo: holdNo, UserID: request.UserID, Amount: request.Amount, Status: 0,
+		BusinessType: request.BusinessType, BusinessID: request.BusinessID, ExpiresAt: request.ExpiresAt,
+	}
+	_, err = insertEntry(ctx, tx, account, -request.Amount, request.Amount,
+		"hold_create/"+request.BusinessType, request.BusinessID, request.Description, request.Metadata,
+		request.GameCode, request.VenueCode, request.TableNo, request.RoundNo)
+	if err != nil {
+		return Hold{}, err
+	}
+	return result, nil
 }
 
 // CommitHold consumes all frozen coins in the hold and credits payout back to

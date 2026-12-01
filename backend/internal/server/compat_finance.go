@@ -32,6 +32,8 @@ func (s *Server) compatFinance(w http.ResponseWriter, r *http.Request, service s
 		s.compatCreateWithdrawAccount(w, r)
 	case "User.delUserAccount":
 		s.compatDeleteWithdrawAccount(w, r)
+	case "User.setWithdrawPin":
+		s.compatSetWithdrawPIN(w, r)
 	case "User.setCash":
 		s.compatCreateWithdrawal(w, r)
 	case "User.seeDailyTasks":
@@ -314,10 +316,11 @@ func (s *Server) compatGetProfit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var available, frozen int64
+	var hasPIN bool
 	if err := s.db.QueryRowContext(r.Context(), `
-		SELECT COALESCE(available,0),COALESCE(frozen,0)
-		FROM wallet_accounts WHERE user_id=? AND currency='COIN'`, userID,
-	).Scan(&available, &frozen); err != nil {
+		SELECT w.available,w.frozen,(u.withdraw_pin_hash IS NOT NULL)
+		FROM wallet_accounts w JOIN users u ON u.id=w.user_id WHERE w.user_id=? AND w.currency='COIN'`, userID,
+	).Scan(&available, &frozen, &hasPIN); err != nil {
 		writeCompat(w, 500, "读取提现余额失败", nil)
 		return
 	}
@@ -330,8 +333,8 @@ func (s *Server) compatGetProfit(w http.ResponseWriter, r *http.Request) {
 	writeCompat(w, 0, "", map[string]any{
 		"total": strconv.FormatInt(available, 10), "votes": strconv.FormatInt(available, 10),
 		"frozen": strconv.FormatInt(frozen, 10), "income": strconv.FormatInt(income, 10),
-		"expense": strconv.FormatInt(expense, 10),
-		"tips":    "提现申请提交后由后台审核，审核期间相应星币将被冻结。",
+		"expense": strconv.FormatInt(expense, 10), "has_withdraw_pin": hasPIN,
+		"tips": "提现申请提交后由后台审核，审核期间相应星币将被冻结。",
 	})
 }
 
@@ -497,17 +500,57 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	accountID := compatInt64(r.FormValue("accountid"))
-	amount := compatInt64(r.FormValue("cashvote"))
-	if accountID < 1 || amount < 1 {
-		writeCompat(w, 400, "提现账户或金额无效", nil)
+	if !withdrawPost(w, r) {
 		return
 	}
+	pin := r.PostFormValue("trade_pin")
+	if !validWithdrawPIN(pin) {
+		writeCompat(w, 400, "请输入6位数字交易密码", nil)
+		return
+	}
+	accountID := compatInt64(r.PostFormValue("accountid"))
+	amount := compatInt64(r.PostFormValue("cashvote"))
+	trace := r.PostFormValue("client_trace_id")
+	if accountID < 1 || amount < 1 || !validBankClientTraceID(trace) {
+		writeCompat(w, 400, "提现账户、金额或请求编号无效", nil)
+		return
+	}
+	tx, state, ok := s.lockWithdrawPIN(w, r, userID)
+	if !ok {
+		return
+	}
+	defer tx.Rollback()
+	if !s.checkWithdrawPIN(w, r, tx, state, userID, pin) {
+		return
+	}
+
+	var previous string
+	var previousAmount, previousAccount int64
+	var previousMask string
+	var status int
+	err := tx.QueryRowContext(r.Context(), `SELECT order_no,coin_amount,account_id,account_masked,status FROM withdraw_orders WHERE user_id=? AND client_trace_id=?`, userID, trace).Scan(&previous, &previousAmount, &previousAccount, &previousMask, &status)
+	if err == nil {
+		if previousAccount != accountID || previousAmount != amount {
+			writeCompat(w, 409, "提现请求编号已用于其他申请", nil)
+			return
+		}
+		if err = tx.Commit(); err != nil {
+			writeCompat(w, 500, "读取提现申请失败", nil)
+			return
+		}
+		withdrawResult(w, previous, status, previousAmount, previousMask)
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		writeCompat(w, 500, "读取提现申请失败", nil)
+		return
+	}
+
 	var masked string
 	var accountCipher []byte
-	if err := s.db.QueryRowContext(r.Context(), `
+	if err := tx.QueryRowContext(r.Context(), `
 		SELECT account_masked,account_ciphertext FROM withdraw_accounts
-		WHERE id=? AND user_id=? AND status=1 AND deleted_at IS NULL`, accountID, userID,
+		WHERE id=? AND user_id=? AND status=1 AND deleted_at IS NULL FOR SHARE`, accountID, userID,
 	).Scan(&masked, &accountCipher); errors.Is(err, sql.ErrNoRows) {
 		writeCompat(w, 404, "提现账户不存在", nil)
 		return
@@ -520,7 +563,7 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 		writeCompat(w, 500, "创建提现申请失败", nil)
 		return
 	}
-	hold, err := s.wallet.PlaceHold(r.Context(), wallet.HoldRequest{
+	hold, err := s.wallet.PlaceHoldTx(r.Context(), tx, wallet.HoldRequest{
 		UserID: userID, Amount: amount, BusinessType: "withdraw",
 		BusinessID: orderNo, ExpiresAt: time.Now().Add(30 * 24 * time.Hour),
 		Description: "提现申请冻结", Metadata: map[string]any{"account_id": accountID},
@@ -533,23 +576,24 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 		writeCompat(w, 500, "冻结提现金额失败", nil)
 		return
 	}
-	_, err = s.db.ExecContext(r.Context(), `
+	_, err = tx.ExecContext(r.Context(), `
 		INSERT INTO withdraw_orders
 			(order_no,user_id,account_id,hold_no,coin_amount,fee_coin,payout_currency,
 			 currency_scale,payout_amount_minor,account_snapshot_ciphertext,
-			 account_masked,status,requested_ip)
-		VALUES(?,?,?,?,?,0,'CNY',2,?,?,?,0,?)`,
-		orderNo, userID, accountID, hold.HoldNo, amount, amount, accountCipher, masked, requestIP(r),
+			 account_masked,status,requested_ip,client_trace_id)
+		VALUES(?,?,?,?,?,0,'CNY',2,?,?,?,0,?,?)`,
+		orderNo, userID, accountID, hold.HoldNo, amount, amount, accountCipher, masked, requestIP(r), trace,
 	)
-	if err != nil {
-		_, _ = s.wallet.ReleaseHoldWithContext(r.Context(), wallet.ReleaseRequest{
-			HoldNo: hold.HoldNo, Description: "提现申请创建失败，释放冻结金额",
-		})
+	if err != nil || tx.Commit() != nil {
 		writeCompat(w, 500, "创建提现申请失败", nil)
 		return
 	}
+	withdrawResult(w, orderNo, 0, amount, masked)
+}
+
+func withdrawResult(w http.ResponseWriter, orderNo string, status int, amount int64, masked string) {
 	writeCompat(w, 0, "提现申请已提交", map[string]any{
-		"orderid": orderNo, "order_no": orderNo, "status": "0",
+		"orderid": orderNo, "order_no": orderNo, "status": strconv.Itoa(status),
 		"coin": amount, "account": masked,
 	})
 }

@@ -110,7 +110,7 @@ func (s *Service) VerifyCredentials(ctx context.Context, countryCode, login, pas
 	if err != nil {
 		return User{}, err
 	}
-	if status != 1 || !s.verifyPassword(passwordAlgo, passwordHash, password) {
+	if status != 1 || !s.VerifyPassword(passwordAlgo, passwordHash, password) {
 		return User{}, ErrInvalidCredentials
 	}
 	if passwordAlgo != "argon2id" {
@@ -188,7 +188,8 @@ func (s *Service) Revoke(ctx context.Context, userID int64, token string) error 
 	return err
 }
 
-func (s *Service) verifyPassword(algorithm, encoded, password string) bool {
+// VerifyPassword checks a stored user credential without issuing a new session.
+func (s *Service) VerifyPassword(algorithm, encoded, password string) bool {
 	switch algorithm {
 	case "argon2id":
 		return adminauth.VerifyPassword(encoded, password)

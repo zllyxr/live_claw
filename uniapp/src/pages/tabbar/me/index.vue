@@ -139,6 +139,7 @@ const services = computed(() => [
 ]);
 
 const moreServices = computed(() => [
+  { name: t("commerce.gameHome.withdraw"), iconSrc: "/static/icons/wallet-withdraw.svg", path: "/pages/wallet/withdraw" },
   { name: t("me.inviteReward"), iconSrc: "/static/icons/svc-invite.svg", path: "/pages/invite/index" },
   { name: t("me.winningRecord"), iconSrc: "/static/icons/svc-prize.svg", winningRecord: true },
   { name: t("me.support"), iconSrc: "/static/icons/svc-support.svg", path: "/pages/service/index" }

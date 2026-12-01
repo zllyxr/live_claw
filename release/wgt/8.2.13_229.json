@@ -1,0 +1,8 @@
+{
+  "note": "个人中心新增提现入口，设置六位数字交易密码后可提交提现申请。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9106164,
+  "sha256": "e19ad383e861d02decec28dfca8826cce51cf43ef7a27d1990023b40bc944a2e"
+}
