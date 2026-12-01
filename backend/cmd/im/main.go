@@ -10,6 +10,7 @@ import (
 	"github.com/zllyxr/live_claw/backend/internal/auth"
 	"github.com/zllyxr/live_claw/backend/internal/config"
 	"github.com/zllyxr/live_claw/backend/internal/im"
+	"github.com/zllyxr/live_claw/backend/internal/livebot"
 	"github.com/zllyxr/live_claw/backend/internal/servicehost"
 )
 
@@ -34,6 +35,7 @@ func main() {
 	imService := im.New(dependencies.DB, dependencies.Redis)
 	imService.SetMediaBaseURL(cfg.MediaBaseURL)
 	imHandler := im.NewHandler(imService, authService, dependencies.Redis)
+	go livebot.New(dependencies.DB, dependencies.Redis).Run(ctx, logger)
 	dispatcher := im.NewDispatcher(dependencies.DB, dependencies.Redis, logger)
 	go func() {
 		if dispatchErr := dispatcher.Run(ctx); dispatchErr != nil &&

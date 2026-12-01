@@ -192,7 +192,7 @@ func (s *Service) Enter(
 	data["live_user"] = formatRoomUser(room)
 	data["vip"] = map[string]string{"type": "1"}
 	data["im"] = map[string]any{
-		"transport": "native", "websocket": "/ws/im",
+		"transport": "native", "websocket": "/ws/im?live_room=" + url.QueryEscape(conversationID),
 		"conversation_id": conversationID,
 	}
 	return data, nil
@@ -213,7 +213,7 @@ func (s *Service) Join(
 		return nil, err
 	}
 	return map[string]any{
-		"conversation_id": conversationID, "websocket": "/ws/im",
+		"conversation_id": conversationID, "websocket": "/ws/im?live_room=" + url.QueryEscape(conversationID),
 		"transport": "native", "room_no": room.RoomNo,
 	}, nil
 }

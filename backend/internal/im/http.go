@@ -476,6 +476,19 @@ func (h *Handler) revokeMessage(w http.ResponseWriter, r *http.Request, user aut
 	httpx.OK(w, httpx.RequestID(r.Context()), map[string]bool{"revoked": true})
 }
 
+// LiveRoomChannel carries transient room chat only to sockets joined to that broadcast.
+func LiveRoomChannel(room string) string { return "im:v2:room:" + room }
+
+func (h *Handler) canReceiveLiveChat(ctx context.Context, room string, uid int64) bool {
+	var allowed bool
+	err := h.service.db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM im_conversation_members m
+		JOIN im_conversations c ON c.id=m.conversation_id AND c.conversation_type=3 AND c.status=1
+		JOIN live_rooms r ON r.room_no=c.id AND r.status=1
+		WHERE m.conversation_id=? AND m.user_id=? AND m.member_status=1)`, room, uid).Scan(&allowed)
+	return err == nil && allowed
+}
+
 func (h *Handler) socket(w http.ResponseWriter, r *http.Request) {
 	connection, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -502,17 +515,25 @@ func (h *Handler) socket(w http.ResponseWriter, r *http.Request) {
 	connection.SetPongHandler(func(string) error {
 		return connection.SetReadDeadline(time.Now().Add(70 * time.Second))
 	})
+	socketContext, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	channels := []string{"im:v2:user:" + strconv.FormatInt(user.ID, 10)}
+	liveRoom := r.URL.Query().Get("live_room")
+	if liveRoom != "" {
+		if !h.canReceiveLiveChat(socketContext, liveRoom, user.ID) {
+			_ = connection.WriteJSON(map[string]any{"type": "error", "code": 403, "message": "live room membership required"})
+			return
+		}
+		channels = append(channels, LiveRoomChannel(liveRoom))
+	}
+	pubsub := h.redis.Subscribe(socketContext, channels...)
+	defer pubsub.Close()
+	if _, err = pubsub.Receive(socketContext); err != nil {
+		return
+	}
 	if err = connection.WriteJSON(map[string]any{
 		"type": "ready", "user_id": strconv.FormatInt(user.ID, 10), "server_time": time.Now().Unix(),
 	}); err != nil {
-		return
-	}
-
-	socketContext, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	pubsub := h.redis.Subscribe(socketContext, "im:v2:user:"+strconv.FormatInt(user.ID, 10))
-	defer pubsub.Close()
-	if _, err = pubsub.Receive(socketContext); err != nil {
 		return
 	}
 	incoming := make(chan socketCommand, 8)
@@ -549,6 +570,9 @@ func (h *Handler) socket(w http.ResponseWriter, r *http.Request) {
 			}
 			if err = h.validateSocketSession(socketContext, user.ID, first.Token); err != nil {
 				rejectSocketSession(connection)
+				return
+			}
+			if liveRoom != "" && message.Channel == LiveRoomChannel(liveRoom) && !h.canReceiveLiveChat(socketContext, liveRoom, user.ID) {
 				return
 			}
 			_ = connection.SetWriteDeadline(time.Now().Add(8 * time.Second))
