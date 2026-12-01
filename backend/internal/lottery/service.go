@@ -713,24 +713,23 @@ func (s *Service) Orders(
 	if userID < 1 {
 		return nil, &Error{Code: 700, Message: "登录已失效"}
 	}
-	if gameID < 1 && strings.TrimSpace(gameCode) != "" {
-		_ = s.db.QueryRowContext(ctx, `
-			SELECT id FROM lottery_games WHERE game_code=?`,
-			strings.ToLower(strings.TrimSpace(gameCode)),
-		).Scan(&gameID)
-	}
 	if page < 1 {
 		page = 1
 	}
+	where := " WHERE user_id=?"
 	args := []any{userID}
-	query := "SELECT id FROM lottery_bet_orders WHERE user_id=?"
 	if gameID > 0 {
-		query += " AND game_id=?"
+		where += " AND game_id=?"
 		args = append(args, gameID)
+	} else if code := strings.TrimSpace(gameCode); code != "" {
+		where += ` AND game_id=(
+			SELECT id FROM lottery_games WHERE game_code COLLATE ascii_general_ci=?
+			ORDER BY (game_code=?) DESC,id LIMIT 1
+		)`
+		args = append(args, code, code)
 	}
-	query += " ORDER BY id DESC LIMIT 20 OFFSET ?"
-	args = append(args, (page-1)*20)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	query := "SELECT id FROM lottery_bet_orders" + where + " ORDER BY id DESC LIMIT 20 OFFSET ?"
+	rows, err := s.db.QueryContext(ctx, query, append(args, (page-1)*20)...)
 	if err != nil {
 		return nil, err
 	}
@@ -754,20 +753,15 @@ func (s *Service) Orders(
 		}
 		items = append(items, item)
 	}
-	summaryArgs := []any{userID}
 	summaryQuery := `
 		SELECT COUNT(*),COALESCE(SUM(total_bet),0),COALESCE(SUM(total_payout),0),
 		       COALESCE(SUM(CASE WHEN status IN (1,2)
 		           THEN CAST(total_payout AS DECIMAL(20,0)) - CAST(total_bet AS DECIMAL(20,0))
 		           ELSE 0 END),0)
-		FROM lottery_bet_orders WHERE user_id=?`
-	if gameID > 0 {
-		summaryQuery += " AND game_id=?"
-		summaryArgs = append(summaryArgs, gameID)
-	}
+		FROM lottery_bet_orders` + where
 	var count int64
 	var totalBet, totalPayout, profitLoss string
-	if err = s.db.QueryRowContext(ctx, summaryQuery, summaryArgs...).Scan(
+	if err = s.db.QueryRowContext(ctx, summaryQuery, args...).Scan(
 		&count, &totalBet, &totalPayout, &profitLoss,
 	); err != nil {
 		return nil, err

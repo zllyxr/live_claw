@@ -83,7 +83,7 @@ func TestOrderHistoryWithSettledLoss(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	gameCode, matchCode := key(), key()
+	gameCode, matchCode := strings.ToUpper(key()), key()
 	category := insert("lottery_categories", "(category_key,name) VALUES(?,'fixture')", key())
 	game := insert("lottery_games", "(category_id,game_code,name,issue_interval_seconds,config) VALUES(?,?,'fixture',60,JSON_OBJECT())", category, gameCode)
 	issue := insert("lottery_issues", "(game_id,issue_no,sale_open_at,sale_close_at,draw_at) VALUES(?,?,NOW(),NOW(),NOW())", game, key())
@@ -116,7 +116,7 @@ func TestOrderHistoryWithSettledLoss(t *testing.T) {
 		}
 		v := body.Data.Info[0]
 		if v.List == nil || len(v.List) != wantLength || v.Count != count || v.Bet != bet || v.Payout != payout || v.Profit != net || v.Net != net {
-			t.Fatalf("incorrect %s summary or page: %+v", service, v)
+			t.Fatalf("incorrect %s summary or page: got rows=%d count=%s bet=%s payout=%s profit=%s net=%s", service, len(v.List), v.Count, v.Bet, v.Payout, v.Profit, v.Net)
 		}
 	}
 	call("LotteryGame.orderList", "1", nil, 0, "0", "0", "0", "0")
@@ -131,8 +131,25 @@ func TestOrderHistoryWithSettledLoss(t *testing.T) {
 	call("LotteryGame.orderList", "1", url.Values{"game_id": {strconv.FormatInt(game, 10)}}, 4, "4", "300", "190", "-50")
 	call("LotteryGame.orderList", "1", url.Values{"game_code": {gameCode}}, 4, "4", "300", "190", "-50")
 	call("SportsBet.orderList", "1", url.Values{"match_id": {matchCode}}, 4, "4", "300", "190", "-50")
+	otherCode, otherMatchCode := key(), key()
+	otherGame := insert("lottery_games", "(category_id,game_code,name,issue_interval_seconds,config) VALUES(?,?,'second',60,JSON_OBJECT())", category, otherCode)
+	otherMatch := insert("sports_matches", "(public_match_id,source,source_match_id,home_name,away_name,kickoff_at,bet_close_at) VALUES(?,'manual_admin',?,'third','fourth',NOW(),NOW())", otherMatchCode, key())
+	for _, filter := range []url.Values{
+		{"game_code": {otherCode}}, {"game_id": {strconv.FormatInt(otherGame, 10)}}, {"game_code": {key()}},
+	} {
+		call("LotteryGame.orderList", "1", filter, 0, "0", "0", "0", "0")
+	}
+	for _, id := range []string{otherMatchCode, strconv.FormatInt(otherMatch, 10), key()} {
+		call("SportsBet.orderList", "1", url.Values{"match_id": {id}}, 0, "0", "0", "0", "0")
+	}
+	call("LotteryGame.orderList", "1", url.Values{"game_code": {strings.ToLower(gameCode)}}, 4, "4", "300", "190", "-50")
 	// Every individual amount fits int64, but the lifetime totals can exceed it.
 	insert("lottery_bet_orders", "(order_no,user_id,game_id,issue_id,hold_no,client_trace_id,total_bet,status) VALUES(?,?,?,?,?,?,?,2)", key(), uid, game, issue, key(), key(), int64(1<<63-1))
 	call("LotteryGame.orderList", "1", nil, 5, "5", "9223372036854776107", "190", "-9223372036854775857")
-
+	otherIssue := insert("lottery_issues", "(game_id,issue_no,sale_open_at,sale_close_at,draw_at) VALUES(?,?,NOW(),NOW(),NOW())", otherGame, key())
+	insert("lottery_bet_orders", "(order_no,user_id,game_id,issue_id,hold_no,client_trace_id,total_bet,status) VALUES(?,?,?,?,?,?,25,2)", key(), uid, otherGame, otherIssue, key(), key())
+	insert("sports_bet_orders", "(order_no,user_id,match_id,hold_no,client_trace_id,total_bet,status) VALUES(?,?,?,?,?,25,2)", key(), uid, otherMatch, key(), key())
+	call("LotteryGame.orderList", "1", url.Values{"game_code": {strings.ToLower(gameCode)}}, 5, "5", "9223372036854776107", "190", "-9223372036854775857")
+	call("LotteryGame.orderList", "1", url.Values{"game_code": {otherCode}}, 1, "1", "25", "0", "-25")
+	call("SportsBet.orderList", "1", url.Values{"match_id": {otherMatchCode}}, 1, "1", "25", "0", "-25")
 }

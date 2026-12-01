@@ -618,27 +618,22 @@ func (s *Service) Orders(
 	if userID < 1 {
 		return nil, &Error{Code: 700, Message: "登录已失效"}
 	}
-	var matchID int64
-	if strings.TrimSpace(rawMatchID) != "" {
-		match, err := s.match(ctx, rawMatchID)
-		if err == nil {
-			matchID = match.ID
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-	}
 	if page < 1 {
 		page = 1
 	}
-	query := "SELECT id FROM sports_bet_orders WHERE user_id=?"
+	where := " WHERE user_id=?"
 	args := []any{userID}
-	if matchID > 0 {
-		query += " AND match_id=?"
-		args = append(args, matchID)
+	if id := strings.TrimSpace(rawMatchID); id != "" {
+		if numericID, err := strconv.ParseInt(id, 10, 64); err == nil && numericID > 0 {
+			where += " AND match_id=?"
+			args = append(args, numericID)
+		} else {
+			where += " AND match_id=(SELECT id FROM sports_matches WHERE public_match_id=?)"
+			args = append(args, id)
+		}
 	}
-	query += " ORDER BY id DESC LIMIT 20 OFFSET ?"
-	args = append(args, (page-1)*20)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	query := "SELECT id FROM sports_bet_orders" + where + " ORDER BY id DESC LIMIT 20 OFFSET ?"
+	rows, err := s.db.QueryContext(ctx, query, append(args, (page-1)*20)...)
 	if err != nil {
 		return nil, err
 	}
@@ -667,15 +662,10 @@ func (s *Service) Orders(
 		       COALESCE(SUM(CASE WHEN status IN (1,2)
 		           THEN CAST(total_payout AS DECIMAL(20,0)) - CAST(total_bet AS DECIMAL(20,0))
 		           ELSE 0 END),0)
-		FROM sports_bet_orders WHERE user_id=?`
-	summaryArgs := []any{userID}
-	if matchID > 0 {
-		summaryQuery += " AND match_id=?"
-		summaryArgs = append(summaryArgs, matchID)
-	}
+		FROM sports_bet_orders` + where
 	var count int64
 	var totalBet, totalPayout, profitLoss string
-	if err = s.db.QueryRowContext(ctx, summaryQuery, summaryArgs...).Scan(
+	if err = s.db.QueryRowContext(ctx, summaryQuery, args...).Scan(
 		&count, &totalBet, &totalPayout, &profitLoss,
 	); err != nil {
 		return nil, err
