@@ -25,8 +25,8 @@ func (p *roomSaveProbe) Probe(_ context.Context, provider, id string) (live.Sour
 	}
 	return live.Source{Provider: provider, RoomID: id, Resolution: "1280x720", Format: "hls", Delivery: "direct"}, nil
 }
-func (p *roomSaveProbe) ProbeStripchat(context.Context, string, string) (live.Source, error) {
-	return live.Source{}, live.ErrSourceUnavailable
+func (p *roomSaveProbe) ProbeStripchat(ctx context.Context, id, address string) (live.Source, error) {
+	return p.Probe(ctx, live.Stripchat, id)
 }
 
 // Run against an empty migrated database created for this test.
@@ -121,11 +121,32 @@ func TestSaveLiveRoomFromBothConsoles(t *testing.T) {
 	input["provider"] = "stripchat"
 	input["provider_room_id"] = "Example"
 	save(operator, "", input, 403)
+	stripOperator := adminauth.Admin{ID: 4, Permissions: []string{"live.rooms.read", "live.rooms.write", "live.rooms.stripchat"}}
+	input["provider_room_id"] = "https://zh.stripchat.com/Example_Star/"
+	input["publish"] = true
+	input["direct_hls_url"] = "https://cdn.example.test/live.m3u8"
+	save(stripOperator, "", input, 422)
+	input["direct_hls_url"] = ""
+	sc := save(stripOperator, "", input, 200)
+	if sc["status"] != float64(0) || sc["provider_room_id"] != "example_star" || sc["last_resolve_error"] == "" {
+		t.Fatal(sc)
+	}
+	input["provider_room_id"] = "Example_Star"
+	save(stripOperator, "", input, 409)
+	delete(input, "publish")
+	input["status"] = 0
+	save(operator, sc["id"].(string), input, 403)
+	save(stripOperator, sc["id"].(string), input, 200)
+	input["status"] = 1
+	save(stripOperator, sc["id"].(string), input, 422)
+	probe.available = true
+	save(stripOperator, sc["id"].(string), input, 200)
 	for _, tc := range []struct {
-		admin adminauth.Admin
-		total int
-	}{{owner, 3}, {operator, 3}, {douyinOnly, 1}} {
-		r := httptest.NewRequest("GET", "/admin/api/live/rooms?q=主播", nil)
+		admin   adminauth.Admin
+		keyword string
+		total   int
+	}{{owner, "主播", 4}, {operator, "主播", 3}, {douyinOnly, "主播", 1}, {stripOperator, "主播", 2}, {stripOperator, "Example_Star", 1}} {
+		r := httptest.NewRequest("GET", "/admin/api/live/rooms?q="+tc.keyword, nil)
 		r = r.WithContext(withAdmin(r, tc.admin))
 		w := httptest.NewRecorder()
 		h.listLiveRooms(w, r)

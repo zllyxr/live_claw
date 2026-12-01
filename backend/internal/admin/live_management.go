@@ -48,16 +48,18 @@ func (h *Handler) listLiveRooms(w http.ResponseWriter, r *http.Request) {
 	admin, _ := adminFromRequest(r)
 	allProviders := hasPermission(admin, "live.read")
 	filterArguments := []any{
-		allProviders, hasPermission(admin, "live.rooms.xvlive"), status, status, keyword,
+		allProviders, hasPermission(admin, "live.rooms.xvlive"), hasPermission(admin, "live.rooms.stripchat"),
+		status, status, keyword,
 		like, like, like, like, like, like, like, like, like,
 	}
 	const roomFilter = `
 		FROM live_rooms room
 		LEFT JOIN users user ON user.id=room.host_user_id
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
-		WHERE (? OR room.provider='douyin' OR (? AND room.provider='xvlive')) AND (? < 0 OR room.status=?)
+		WHERE (? OR room.provider='douyin' OR (? AND room.provider='xvlive') OR (? AND room.provider='stripchat'))
+		  AND (? < 0 OR room.status=?)
 		  AND (?='' OR room.room_no LIKE ? OR room.title LIKE ?
-		       OR CONVERT(room.provider USING utf8mb4) COLLATE utf8mb4_bin LIKE ? OR CONVERT(room.provider_room_id USING utf8mb4) COLLATE utf8mb4_bin LIKE ? OR profile.nickname LIKE ?
+		       OR CONVERT(room.provider USING utf8mb4) COLLATE utf8mb4_bin LIKE ? OR LOWER(CONVERT(room.provider_room_id USING utf8mb4)) COLLATE utf8mb4_bin LIKE LOWER(?) OR profile.nickname LIKE ?
 		       OR CAST(room.host_user_id AS CHAR) LIKE ? OR user.username LIKE ?
 		       OR user.nickname LIKE ? OR profile.unique_id LIKE ?)`
 	var total int64
@@ -280,7 +282,7 @@ func (h *Handler) createLiveRoom(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		probedAt = &now
 		if err != nil {
-			if !request.SaveIfOffline || provider == live.Stripchat || !errors.Is(err, live.ErrSourceUnavailable) {
+			if !request.SaveIfOffline || directHLS != "" || !errors.Is(err, live.ErrSourceUnavailable) {
 				h.writeLiveProbeError(w, r, err)
 				return
 			}
@@ -743,7 +745,7 @@ func canManageLiveProvider(r *http.Request, provider string) bool {
 	case live.XVLive:
 		return hasPermission(admin, "live.write") || hasPermission(admin, "live.rooms.xvlive")
 	case live.Stripchat:
-		return hasPermission(admin, "live.write")
+		return hasPermission(admin, "live.write") || hasPermission(admin, "live.rooms.stripchat")
 	default:
 		return false
 	}
@@ -755,6 +757,8 @@ func invalidProviderRoom(provider string) string {
 		return "请输入抖音直播间号或展开后的直播间网址，例如 https://live.douyin.com/123456"
 	case live.XVLive:
 		return "请输入 XV 主播用户名或房间网址，例如 https://www.xvlivecams.com/username/"
+	case live.Stripchat:
+		return "请输入 Stripchat 主播用户名或房间链接"
 	default:
 		return "直播房间标识无效"
 	}
@@ -778,6 +782,17 @@ func normalizeProviderRoom(provider, raw string) (string, string, error) {
 		return live.XVRoom(raw)
 	case live.Stripchat:
 		name := strings.TrimSpace(raw)
+		if strings.Contains(name, "://") {
+			u, err := url.Parse(name)
+			if err != nil || u.Scheme != "https" || u.User != nil {
+				return "", "", errors.New("invalid Stripchat room URL")
+			}
+			host := strings.ToLower(u.Host)
+			if host != "stripchat.com" && !strings.HasSuffix(host, ".stripchat.com") {
+				return "", "", errors.New("invalid Stripchat room host")
+			}
+			name = strings.TrimSuffix(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+		}
 		if !providerRoomIDPattern.MatchString(name) {
 			return "", "", errors.New("invalid Stripchat username")
 		}
