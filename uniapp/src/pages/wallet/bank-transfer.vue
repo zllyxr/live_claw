@@ -9,7 +9,7 @@
     <view v-if="account" class="payment-card">
       <view class="amount-block">
         <text>{{ t("commerce.bankTransfer.transferAmount") }}</text>
-        <text>¥{{ order?.money || order?.amount || "0" }}</text>
+        <text>{{ order?.fiat_currency || order?.currency }} {{ order?.money ?? order?.amount ?? "—" }}</text>
         <text>{{ t("commerce.bankTransfer.exactAmountHint") }}</text>
       </view>
       <view class="info-row">

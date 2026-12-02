@@ -94,6 +94,27 @@
     return new Intl.NumberFormat("zh-CN").format(Number(value || 0));
   }
 
+  function decimalAmount(minor, scale) {
+    if (!Number.isSafeInteger(minor) || minor < 0 ||
+        !Number.isInteger(scale) || scale < 0 || scale > 8) return "";
+    const digits = String(minor).padStart(scale + 1, "0");
+    return scale ? digits.slice(0, -scale) + "." + digits.slice(-scale) : digits;
+  }
+
+  function moneyLabel(minor, scale, currency) {
+    const value = decimalAmount(minor, scale);
+    return value && currency ? value + " " + esc(currency) : "—";
+  }
+
+  function usdCents(input) {
+    const value = String(input || "").trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(value)) throw new Error("美元金额最多保留两位小数");
+    const [whole, fraction = ""] = value.split(".");
+    const cents = Number(whole + fraction.padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents)) throw new Error("金额超出范围");
+    return cents;
+  }
+
   function formatTime(value) {
     const numeric = Number(value || 0);
     const date = numeric ? new Date(numeric * 1000) : new Date(String(value || ""));
@@ -901,7 +922,7 @@
     });
     const recharge = table([
       { label: "订单", key: "order_no" }, { label: "用户", key: "user_id" },
-      { label: "金额(分)", render: (row) => formatNumber(row.amount_minor) },
+      { label: "订单标价", render: (row) => moneyLabel(row.amount_minor, row.currency_scale, row.currency) },
       { label: "星币", render: (row) => formatNumber(row.coin_amount) },
       { label: "状态", render: (row) => statusTag(row.status, {
         0: ["已创建", "warn"], 1: ["支付中", "warn"], 2: ["已支付", "ok"],
@@ -920,7 +941,7 @@
     const withdrawal = table([
       { label: "订单", key: "order_no" }, { label: "用户", key: "user_id" },
       { label: "提现星币", render: (row) => formatNumber(row.coin_amount) },
-      { label: "到账(分)", render: (row) => formatNumber(row.amount_minor) },
+      { label: "提现金额", render: (row) => moneyLabel(row.amount_minor, row.currency_scale, row.currency) },
       { label: "状态", render: (row) => statusTag(row.status, {
         0: ["待审核", "warn"], 1: ["已通过", "ok"], 2: ["打款中", "warn"],
         3: ["已到账", "ok"], 4: ["已驳回", "bad"], 6: ["失败", "bad"]
@@ -999,9 +1020,9 @@
         className: "wrap"
       },
       {
-        label: "金额范围(最小单位)",
-        render: (row) => formatNumber(row.min_amount_minor) + " - " +
-          formatNumber(row.max_amount_minor)
+        label: "单笔金额范围",
+        render: (row) => moneyLabel(row.min_amount_minor, row.currency_scale, row.fiat) + " – " +
+          (row.max_amount_minor ? moneyLabel(row.max_amount_minor, row.currency_scale, row.fiat) : "不限")
       },
       { label: "排序", key: "sort_order" },
       { label: "状态", render: (row) => statusTag(row.status, {
@@ -1094,8 +1115,7 @@
       },
       {
         label: "支付金额",
-        render: (row) => formatNumber(row.amount_minor) + " " +
-          esc(row.fiat_currency) + "（精度 " + esc(row.currency_scale) + "）"
+        render: (row) => moneyLabel(row.amount_minor, row.currency_scale, row.fiat_currency)
       },
       {
         label: "到账星币",
@@ -1141,9 +1161,13 @@
         className: "wrap"
       },
       {
-        label: "应付 / 实付",
-        render: (row) => formatNumber(row.amount_minor) + " " + esc(row.fiat_currency) +
-          "<br><small>" + esc(row.actual_amount || "—") + "</small>"
+        label: "订单标价",
+        render: (row) => moneyLabel(row.amount_minor, row.currency_scale, row.fiat_currency)
+      },
+      {
+        label: "链上转账金额",
+        render: (row) => row.actual_amount && row.crypto_currency ?
+          esc(row.actual_amount) + " " + esc(row.crypto_currency) : "—"
       },
       {
         label: "链上交易",
@@ -2664,25 +2688,8 @@
     return openForm(editing ? "编辑充值商品" : "新增充值商品", [
       { name: "name", label: "商品名称", value: product?.name || "", wide: true },
       {
-        name: "fiat_currency", label: "法币",
-        options: [["CNY", "CNY"], ["USD", "USD"], ["EUR", "EUR"], ["GBP", "GBP"], ["JPY", "JPY"]],
-        value: product?.fiat_currency || "CNY"
-      },
-      {
-        name: "currency_scale", label: "法币精度", type: "number",
-        value: product?.currency_scale ?? 2
-      },
-      {
-        name: "amount_minor", label: "支付金额（法币最小单位）", type: "number",
-        value: product?.amount_minor || ""
-      },
-      {
-        name: "coin_amount", label: "到账星币", type: "number",
-        value: product?.coin_amount || ""
-      },
-      {
-        name: "bonus_coin", label: "赠送星币", type: "number",
-        value: product?.bonus_coin ?? 0
+        name: "coin_amount", label: "到账星币（每星币 1.00 USD）", type: "number",
+        value: product?.coin_amount || "", min: 1, step: 1, required: true
       },
       { name: "sort_order", label: "排序", type: "number", value: product?.sort_order ?? 0 },
       {
@@ -2691,26 +2698,18 @@
       }
     ], (values) => {
       const name = String(values.name || "").trim();
-      const fiatCurrency = String(values.fiat_currency || "").trim().toUpperCase();
-      const currencyScale = Number(values.currency_scale);
-      const amountMinor = Number(values.amount_minor);
       const coinAmount = Number(values.coin_amount);
-      const bonusCoin = Number(values.bonus_coin);
+      const amountMinor = coinAmount * 100;
       const sortOrder = Number(values.sort_order);
       const status = Number(values.status);
-      const expectedScale = fiatCurrency === "JPY" ? 0 : 2;
       if (!name || [...name].length > 100) {
         throw new Error("商品名称必填且最多 100 个字");
       }
-      if (!/^[A-Z][A-Z0-9]{2,7}$/.test(fiatCurrency) ||
-          !["CNY", "USD", "EUR", "GBP", "JPY"].includes(fiatCurrency) ||
-          !Number.isInteger(currencyScale) || currencyScale !== expectedScale ||
-          !Number.isSafeInteger(amountMinor) || amountMinor < 1 ||
-          !Number.isSafeInteger(coinAmount) || coinAmount < 1 ||
-          !Number.isSafeInteger(bonusCoin) || bonusCoin < 0 ||
+      if (!Number.isSafeInteger(coinAmount) || coinAmount < 1 ||
+          !Number.isSafeInteger(amountMinor) ||
           !Number.isSafeInteger(sortOrder) || Math.abs(sortOrder) > 1000000 ||
           ![0, 1].includes(status)) {
-        throw new Error("请检查法币、精度（CNY/USD/EUR/GBP 为 2，JPY 为 0）、金额、星币、排序和状态");
+        throw new Error("请检查星币数量、排序和状态");
       }
       const path = editing ?
         "/admin/api/payments/products/" + encodeURIComponent(product.id) :
@@ -2718,8 +2717,8 @@
       return api(path, {
         method: "POST",
         body: {
-          name, fiat_currency: fiatCurrency, currency_scale: currencyScale,
-          amount_minor: amountMinor, coin_amount: coinAmount, bonus_coin: bonusCoin,
+          name, fiat_currency: "USD", currency_scale: 2,
+          amount_minor: amountMinor, coin_amount: coinAmount, bonus_coin: 0,
           sort_order: sortOrder, status
         }
       });
@@ -3202,25 +3201,19 @@
           value: row.trade_type || "usdt.trc20", placeholder: "usdt.trc20"
         },
         {
-          name: "fiat", label: "法币",
-          options: [["CNY", "CNY"], ["USD", "USD"], ["EUR", "EUR"], ["GBP", "GBP"], ["JPY", "JPY"]],
-          value: row.fiat || "CNY"
+          name: "fiat", label: "订单计价币种", value: "USD", readonly: true
         },
         {
           name: "timeout_seconds", label: "订单超时（180–3600 秒）", type: "number",
           value: row.timeout_seconds || 1200
         },
         {
-          name: "currency_scale", label: "法币精度", type: "number",
-          value: row.currency_scale ?? 2
+          name: "min_amount", label: "单笔最低金额（USD）", inputmode: "decimal",
+          value: decimalAmount(row.min_amount_minor, 2)
         },
         {
-          name: "min_amount_minor", label: "最小金额（最小单位）", type: "number",
-          value: row.min_amount_minor || 1
-        },
-        {
-          name: "max_amount_minor", label: "最大金额（最小单位）", type: "number",
-          value: row.max_amount_minor || 1000000
+          name: "max_amount", label: "单笔最高金额（USD）", inputmode: "decimal",
+          value: decimalAmount(row.max_amount_minor, 2)
         },
         { name: "sort_order", label: "排序", type: "number", value: row.sort_order ?? 0 }
       ], (values) => {
@@ -3234,11 +3227,9 @@
         const tradeType = String(values.trade_type || "").trim().toLowerCase();
         const fiat = String(values.fiat || "").trim().toUpperCase();
         const timeoutSeconds = Number(values.timeout_seconds);
-        const currencyScale = Number(values.currency_scale);
-        const minAmountMinor = Number(values.min_amount_minor);
-        const maxAmountMinor = Number(values.max_amount_minor);
+        const minAmountMinor = usdCents(values.min_amount);
+        const maxAmountMinor = usdCents(values.max_amount);
         const sortOrder = Number(values.sort_order);
-        const expectedScale = fiat === "JPY" ? 0 : 2;
         if (!name || [...name].length > 100) {
           throw new Error("通道名称必填且最多 100 个字");
         }
@@ -3246,20 +3237,19 @@
           throw new Error("首次配置 Token 必须为 8–512 个字符；已配置时可留空保留");
         }
         if (!/^[a-z0-9][a-z0-9._-]{1,39}$/.test(tradeType) ||
-            !["CNY", "USD", "EUR", "GBP", "JPY"].includes(fiat) ||
+            fiat !== "USD" ||
             !Number.isInteger(timeoutSeconds) || timeoutSeconds < 180 || timeoutSeconds > 3600 ||
-            !Number.isInteger(currencyScale) || currencyScale !== expectedScale ||
             !Number.isSafeInteger(minAmountMinor) || minAmountMinor < 1 ||
             !Number.isSafeInteger(maxAmountMinor) || maxAmountMinor < minAmountMinor ||
             !Number.isSafeInteger(sortOrder) || Math.abs(sortOrder) > 1000000) {
-          throw new Error("请检查交易类型、法币、超时、法币精度（CNY 为 2）、金额范围和排序");
+          throw new Error("请检查交易类型、美元金额范围、超时和排序");
         }
         return api("/admin/api/payments/channels/" + encodeURIComponent(id), {
           method: "POST",
           body: {
             name, api_base_url: apiBaseURL, public_base_url: publicBaseURL,
             api_token: apiToken, trade_type: tradeType, fiat,
-            timeout_seconds: timeoutSeconds, currency_scale: currencyScale,
+            timeout_seconds: timeoutSeconds, currency_scale: 2,
             min_amount_minor: minAmountMinor, max_amount_minor: maxAmountMinor,
             sort_order: sortOrder, status: 0
           }

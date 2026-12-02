@@ -52,6 +52,9 @@
     <view class="cash-card card">
       <text class="cash-title">{{ t("commerce.withdraw.amount") }}</text>
       <input v-model.trim="amount" class="amount-input" type="number" :placeholder="t('commerce.withdraw.amountPlaceholder')" />
+      <text v-if="profit?.payout_currency === 'USD' && profit?.payout_usd_per_coin === 1 && /^[1-9][0-9]*$/.test(amount)">
+        {{ t("commerce.walletDetail.receivedAmount") }} USD {{ amount }}.00
+      </text>
       <WithdrawalPinInput v-model="withdrawPin" :disabled="!hasPin || submitting" :label="t('commerce.withdraw.enterPin')" />
       <button v-if="profit?.has_withdraw_pin === false" class="setup-link" @tap="openPinSettings">
         {{ t("commerce.withdraw.setupPinLink") }}

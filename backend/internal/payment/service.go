@@ -154,6 +154,11 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 	if err != nil {
 		return Order{}, err
 	}
+	if (request.QuotedAmount != "" && !AmountMatchesMinor(request.QuotedAmount, product.AmountMinor, product.CurrencyScale)) ||
+		(request.QuotedCurrency != "" && request.QuotedCurrency != product.FiatCurrency) ||
+		(request.QuotedCoins != "" && !AmountMatchesMinor(request.QuotedCoins, product.CoinAmount, 0)) {
+		return Order{}, ErrPriceChanged
+	}
 	if err = validateProductForChannel(product, channel); err != nil {
 		return Order{}, err
 	}
@@ -419,9 +424,10 @@ func (s *Service) loadProduct(ctx context.Context, productID int64) (product, er
 }
 
 func validateProductForChannel(product product, channel channel) error {
-	if product.ID < 1 || product.Name == "" || len(product.Name) > 100 ||
-		product.AmountMinor < 1 || product.CoinAmount < 1 ||
-		product.BonusCoin < 0 || product.FiatCurrency != channel.Currency ||
+	price, valid := CoinUSDMinor(product.CoinAmount)
+	if !valid || product.ID < 1 || product.Name == "" || len(product.Name) > 100 ||
+		product.FiatCurrency != "USD" || product.CurrencyScale != 2 ||
+		product.AmountMinor != price || product.BonusCoin != 0 || product.FiatCurrency != channel.Currency ||
 		product.CurrencyScale != channel.CurrencyScale {
 		return ErrInvalidRequest
 	}

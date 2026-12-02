@@ -240,26 +240,36 @@ func TestAdminPaymentTimeoutAndFiatScaleBoundaries(t *testing.T) {
 	}
 
 	channel := paymentChannelUpdateRequest{
-		Name: "BEpusdt", Fiat: "CNY", CurrencyScale: 2,
+		Name: "BEpusdt", Fiat: "USD", CurrencyScale: 2,
 		MinAmountMinor: 100, MaxAmountMinor: 100000, Status: 0,
 	}
 	if err := channel.validate(); err != nil {
-		t.Fatalf("CNY scale 2 rejected: %v", err)
+		t.Fatalf("USD scale 2 rejected: %v", err)
 	}
 	channel.CurrencyScale = 0
 	if err := channel.validate(); err == nil {
-		t.Fatal("CNY channel with scale 0 was accepted")
+		t.Fatal("USD channel with scale 0 was accepted")
 	}
 
 	product := rechargeProductWriteRequest{
-		Name: "100 元", FiatCurrency: "CNY", CurrencyScale: 2,
+		Name: "100 星币", FiatCurrency: "USD", CurrencyScale: 2,
 		AmountMinor: 10000, CoinAmount: 100, Status: 1,
 	}
 	if err := product.validate(); err != nil {
-		t.Fatalf("CNY product scale 2 rejected: %v", err)
+		t.Fatalf("USD product scale 2 rejected: %v", err)
 	}
+	product.AmountMinor = 100
+	if err := product.validate(); err == nil {
+		t.Fatal("accepted a 100-fold underpriced USD tier")
+	}
+	product.AmountMinor = 10000
+	product.FiatCurrency = "CNY"
+	if err := product.validate(); err == nil {
+		t.Fatal("accepted a new CNY tier")
+	}
+	product.FiatCurrency = "USD"
 	product.CurrencyScale = 6
 	if err := product.validate(); err == nil {
-		t.Fatal("CNY product with scale 6 was accepted")
+		t.Fatal("USD product with scale 6 was accepted")
 	}
 }

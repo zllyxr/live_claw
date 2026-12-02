@@ -22,6 +22,7 @@ var (
 	ErrChannelNotReady   = errors.New("payment channel is not configured")
 	ErrProductNotFound   = errors.New("recharge product was not found")
 	ErrOrderNotFound     = errors.New("recharge order was not found")
+	ErrPriceChanged      = errors.New("recharge price changed")
 	ErrInvalidRequest    = errors.New("invalid payment request")
 	ErrIdempotencyReuse  = errors.New("payment idempotency key was reused")
 	ErrNotCancellable    = errors.New("order cannot be cancelled in its current state")
@@ -33,10 +34,13 @@ var (
 )
 
 type CreateRequest struct {
-	UserID        int64
-	ProductID     int64
-	ClientTraceID string
-	ClientIP      string
+	QuotedAmount   string
+	QuotedCurrency string
+	QuotedCoins    string
+	UserID         int64
+	ProductID      int64
+	ClientTraceID  string
+	ClientIP       string
 }
 
 type Order struct {

@@ -3,11 +3,20 @@ package payment
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
 
 const maxDecimalDigits = 64
+
+// CoinUSDMinor returns the exact USD cents for a whole-coin wallet operation.
+func CoinUSDMinor(coins int64) (int64, bool) {
+	if coins < 1 || coins > math.MaxInt64/100 {
+		return 0, false
+	}
+	return coins * 100, true
+}
 
 // AmountMatchesMinor validates a provider decimal against an exact fixed-scale
 // local amount without passing through binary floating point.

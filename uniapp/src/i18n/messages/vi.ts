@@ -1272,6 +1272,7 @@ const messages = {
       "paymentAmount": "Số tiền thanh toán",
       "providerTransaction": "ID giao dịch của nhà cung cấp",
       "actualPayment": "Thanh toán thực tế",
+      "transferQuote": "Số tiền chuyển theo báo giá",
       "paymentNetwork": "Mạng thanh toán",
       "orderValidity": "Hiệu lực của đơn hàng",
       "onChainTransaction": "Giao dịch trên chuỗi",

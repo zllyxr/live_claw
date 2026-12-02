@@ -4,7 +4,7 @@
 
   function loadApplication() {
     var script = document.createElement("script");
-    script.src = "/admin/static/app.js?v=20261202-payment-cancel";
+    script.src = "/admin/static/app.js?v=20261202-usd-pricing";
     script.async = false;
     document.body.appendChild(script);
   }

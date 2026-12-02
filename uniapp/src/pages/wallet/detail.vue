@@ -57,9 +57,9 @@
             <text class="meta-value">{{ providerTradeOf(row) }}</text>
           </view>
           <view v-if="actualAmountOf(row)">
-            <text>{{ t("commerce.walletDetail.actualPayment") }}</text>
+            <text>{{ t(rechargeIsPaid(row) ? "commerce.walletDetail.actualPayment" : "commerce.walletDetail.transferQuote") }}</text>
             <text class="meta-value">
-              {{ textOf(row, ["crypto_currency"], "USDT") }} {{ actualAmountOf(row) }}
+              {{ textOf(row, ["crypto_currency"]) }} {{ actualAmountOf(row) }}
             </text>
           </view>
           <view v-if="networkOf(row)">
@@ -83,7 +83,7 @@
           </view>
           <view>
             <text>{{ t("commerce.walletDetail.receivedAmount") }}</text>
-            <text>{{ textOf(row, ["currency"], "CNY") }} {{ textOf(row, ["money"], "0") }}</text>
+            <text>{{ textOf(row, ["currency"]) }} {{ textOf(row, ["money"], "0") }}</text>
           </view>
           <view>
             <text>{{ t("commerce.walletDetail.receivingAccount") }}</text>

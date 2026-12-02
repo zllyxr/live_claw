@@ -757,7 +757,7 @@ func (h *Handler) listSimpleOrders(w http.ResponseWriter, r *http.Request, order
 			return
 		}
 		rows, err = h.db.QueryContext(r.Context(), `
-			SELECT id,order_no,user_id,amount_minor,coin_amount,bonus_coin,status,created_at
+			SELECT id,order_no,user_id,fiat_currency,currency_scale,amount_minor,coin_amount,bonus_coin,status,created_at
 			FROM recharge_orders recharge_order
 			WHERE (?='' OR recharge_order.order_no LIKE ?
 			       OR CAST(recharge_order.user_id AS CHAR) LIKE ?)
@@ -779,7 +779,7 @@ func (h *Handler) listSimpleOrders(w http.ResponseWriter, r *http.Request, order
 			return
 		}
 		rows, err = h.db.QueryContext(r.Context(), `
-			SELECT id,order_no,user_id,payout_amount_minor,coin_amount,fee_coin,status,created_at
+			SELECT id,order_no,user_id,payout_currency,currency_scale,payout_amount_minor,coin_amount,fee_coin,status,created_at
 			FROM withdraw_orders withdraw_order
 			WHERE (?='' OR withdraw_order.order_no LIKE ?
 			       OR CAST(withdraw_order.user_id AS CHAR) LIKE ?)
@@ -796,16 +796,16 @@ func (h *Handler) listSimpleOrders(w http.ResponseWriter, r *http.Request, order
 	items := make([]map[string]any, 0, pageSize)
 	for rows.Next() {
 		var id, userID, amountMinor, coinAmount, extra int64
-		var orderNo string
-		var status int
+		var orderNo, currency string
+		var status, scale int
 		var createdAt time.Time
-		if err = rows.Scan(&id, &orderNo, &userID, &amountMinor, &coinAmount, &extra, &status, &createdAt); err != nil {
+		if err = rows.Scan(&id, &orderNo, &userID, &currency, &scale, &amountMinor, &coinAmount, &extra, &status, &createdAt); err != nil {
 			httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取资金订单失败")
 			return
 		}
 		item := map[string]any{
 			"id": apiDecimalID(id), "order_no": orderNo,
-			"user_id": apiDecimalID(userID), "amount_minor": amountMinor,
+			"user_id": apiDecimalID(userID), "amount_minor": amountMinor, "currency": currency, "currency_scale": scale,
 			"coin_amount": coinAmount, "status": status, "created_at": createdAt.Unix(),
 		}
 		if orderType == "recharge" {

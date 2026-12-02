@@ -13,7 +13,7 @@
     <view v-if="promoRules.length" class="promo-grid">
       <view v-for="rule in promoRules" :key="String(rule.id || rule.money)" class="promo-card">
         <text>{{ rule.coin || "0" }} {{ t("commerce.common.coin") }}</text>
-        <text>{{ t("commerce.promo.pay") }} ¥{{ rule.money || "0" }}</text>
+        <text>{{ t("commerce.promo.pay") }} {{ rule.fiat_currency }} {{ rule.money ?? "—" }}</text>
         <view class="gift-line">{{ t("commerce.promo.bonus") }} {{ rule.give }} {{ t("commerce.common.coin") }}</view>
       </view>
     </view>

@@ -66,8 +66,8 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 			return
 		}
 		amount, amountIncluded, _ := providerString(fields["amount"])
-		if amount != "28.88" || !amountIncluded ||
-			fields["fiat"] != "CNY" ||
+		if amount != "288" || !amountIncluded ||
+			fields["fiat"] != "USD" ||
 			fields["trade_type"] != "usdt.trc20" ||
 			fields["name"] != "BEpusdt联调档位" {
 			http.Error(w, "unexpected immutable order snapshot", http.StatusBadRequest)
@@ -90,8 +90,8 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 			"status_code": 200, "message": "success",
 			"data": map[string]any{
 				"trade_id": "trade-" + orderNo, "order_id": orderNo,
-				"fiat": "CNY", "trade_type": "usdt.trc20",
-				"amount": "28.88", "actual_amount": "4.25",
+				"fiat": "USD", "trade_type": "usdt.trc20",
+				"amount": "288", "actual_amount": "288.01",
 				"token": "TRx-" + orderNo, "status": 1, "expiration_time": 1200,
 				"payment_url": provider.URL + "/pay/checkout-counter/trade-" + orderNo,
 			},
@@ -100,7 +100,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	defer provider.Close()
 	originalConfig := paymentconfig.ChannelConfig{
 		APIBaseURL: provider.URL, PublicBaseURL: "https://payments.example.com",
-		APIToken: apiToken, TradeType: "usdt.trc20", Fiat: "CNY",
+		APIToken: apiToken, TradeType: "usdt.trc20", Fiat: "USD",
 		TimeoutSeconds: 1200,
 	}
 	fixture.configureChannel(t, ctx, db, originalConfig)
@@ -133,6 +133,18 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	fixture.configureChannel(t, ctx, db, originalConfig)
 
+	for _, quote := range []CreateRequest{
+		{QuotedAmount: "28.88"}, {QuotedCurrency: "CNY"}, {QuotedCoins: "300"},
+	} {
+		quote.UserID, quote.ProductID, quote.ClientTraceID = fixture.userID, fixture.productID, "stale-"+fixture.suffix
+		if _, err := service.CreateRecharge(ctx, quote); !errors.Is(err, ErrPriceChanged) {
+			t.Fatalf("stale quote accepted: %v", err)
+		}
+	}
+	if providerCalls.Load() != 0 {
+		t.Fatal("stale quote reached gateway")
+	}
+
 	const createConcurrency = 12
 	createResults := make(chan Order, createConcurrency)
 	createErrors := make(chan error, createConcurrency)
@@ -143,7 +155,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 			defer createGroup.Done()
 			order, createErr := service.CreateRecharge(ctx, CreateRequest{
 				UserID: fixture.userID, ProductID: fixture.productID,
-				ClientTraceID: "same-trace-" + fixture.suffix, ClientIP: "127.0.0.1",
+				ClientTraceID: "same-trace-" + fixture.suffix, ClientIP: "127.0.0.1", QuotedAmount: "288.00", QuotedCurrency: "USD", QuotedCoins: "288",
 			})
 			createResults <- order
 			createErrors <- createErr
@@ -174,7 +186,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 
 	paidCallback := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + paidOrder.OrderNo, "order_id": paidOrder.OrderNo,
-		"amount": json.Number("28.88"), "actual_amount": "4.25",
+		"amount": json.Number("288"), "actual_amount": "288.01",
 		"token": "TRx-" + paidOrder.OrderNo, "block_transaction_id": "block-" + paidOrder.OrderNo,
 		"status": 2,
 	})
@@ -201,7 +213,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	for _, providerStatus := range []int{1, 3, 6} {
 		raw := signedCallback(t, apiToken, map[string]any{
 			"trade_id": "trade-" + paidOrder.OrderNo, "order_id": paidOrder.OrderNo,
-			"amount": json.Number("28.88"), "status": providerStatus,
+			"amount": json.Number("288"), "status": providerStatus,
 		})
 		if _, err = service.HandleBEpusdtCallback(ctx, raw); err != nil {
 			t.Fatalf("post-paid status %d callback: %v", providerStatus, err)
@@ -221,7 +233,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	failedCallback := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + failedOrder.OrderNo, "order_id": failedOrder.OrderNo,
-		"amount": json.Number("28.88"), "status": 6,
+		"amount": json.Number("288"), "status": 6,
 	})
 	result, err := service.HandleBEpusdtCallback(ctx, failedCallback)
 	if err != nil || result.Status != OrderStatusFailed {
@@ -237,7 +249,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	closedCallback := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + closedOrder.OrderNo, "order_id": closedOrder.OrderNo,
-		"amount": json.Number("28.88"), "status": 3,
+		"amount": json.Number("288"), "status": 3,
 	})
 	result, err = service.HandleBEpusdtCallback(ctx, closedCallback)
 	if err != nil || result.Status != OrderStatusClosed {
@@ -254,7 +266,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	progressBlock := "block-progress-" + progressOrder.OrderNo
 	progressPaying := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + progressOrder.OrderNo, "order_id": progressOrder.OrderNo,
-		"amount": json.Number("28.88"), "block_transaction_id": progressBlock,
+		"amount": json.Number("288"), "block_transaction_id": progressBlock,
 		"status": 1,
 	})
 	if result, err = service.HandleBEpusdtCallback(ctx, progressPaying); err != nil ||
@@ -263,7 +275,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	progressPaid := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + progressOrder.OrderNo, "order_id": progressOrder.OrderNo,
-		"amount": json.Number("28.88"), "actual_amount": "4.25",
+		"amount": json.Number("288"), "actual_amount": "288.01",
 		"token":                "TRx-" + progressOrder.OrderNo,
 		"block_transaction_id": progressBlock, "status": 2,
 	})
@@ -284,7 +296,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	callbackFields := map[string]any{
 		"trade_id": placeholderOrder.ProviderOrderNo, "order_id": placeholderOrder.OrderNo,
-		"amount": json.Number("28.88"), "actual_amount": "4.25", "token": placeholderOrder.PaymentAddress,
+		"amount": json.Number("288"), "actual_amount": "288.01", "token": placeholderOrder.PaymentAddress,
 		"block_transaction_id": placeholderOrder.ProviderOrderNo, "status": 1,
 	}
 	waiting := signedCallback(t, apiToken, callbackFields)
@@ -331,7 +343,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	earlyCallback := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + earlyOrderNo, "order_id": earlyOrderNo,
-		"amount": json.Number("28.88"), "actual_amount": "4.25",
+		"amount": json.Number("288"), "actual_amount": "288.01",
 		"token": "TRx-" + earlyOrderNo, "block_transaction_id": "block-" + earlyOrderNo,
 		"status": 2,
 	})
@@ -386,7 +398,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	rotatedConfig, cipherErr := rotatedCipher.Encrypt(USDTChannelKey, paymentconfig.ChannelConfig{
 		APIBaseURL: provider.URL, PublicBaseURL: "https://rotated-payments.example.com",
-		APIToken: "rotated-payment-api-token", TradeType: "usdc.trc20", Fiat: "CNY",
+		APIToken: "rotated-payment-api-token", TradeType: "usdc.trc20", Fiat: "USD",
 		TimeoutSeconds: 600,
 	})
 	if cipherErr != nil {
@@ -423,8 +435,8 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 		t.Fatalf("retry after channel/product rotation: %v", err)
 	}
 	if recovered.OrderNo != recoveryOrderNo || recovered.PaymentURL == "" ||
-		recovered.AmountMinor != 2888 || recovered.CoinAmount != 268 ||
-		recovered.BonusCoin != 20 {
+		recovered.AmountMinor != 28800 || recovered.CoinAmount != 288 ||
+		recovered.BonusCoin != 0 {
 		t.Fatalf("retry did not preserve order snapshot: %#v", recovered)
 	}
 
@@ -432,7 +444,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	// token, so the immutable snapshot must remain accepted after rotation.
 	originalTokenProgress := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + recoveryOrderNo, "order_id": recoveryOrderNo,
-		"amount": json.Number("28.88"), "status": 1,
+		"amount": json.Number("288"), "status": 1,
 	})
 	if _, err = service.HandleBEpusdtCallback(ctx, originalTokenProgress); err != nil {
 		t.Fatalf("snapshot-token callback after rotation: %v", err)
@@ -443,7 +455,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	rotatedToken := "rotated-payment-api-token"
 	recoveryCallback := signedCallback(t, rotatedToken, map[string]any{
 		"trade_id": "trade-" + recoveryOrderNo, "order_id": recoveryOrderNo,
-		"amount": json.Number("28.88"), "actual_amount": "4.25",
+		"amount": json.Number("288"), "actual_amount": "288.01",
 		"token":                "TRx-" + recoveryOrderNo,
 		"block_transaction_id": "block-" + recoveryOrderNo,
 		"status":               2,
@@ -486,7 +498,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 	}
 	expiredOldTokenCallback := signedCallback(t, apiToken, map[string]any{
 		"trade_id": "trade-" + recoveryOrderNo, "order_id": recoveryOrderNo,
-		"amount": json.Number("28.88"), "actual_amount": "4.25",
+		"amount": json.Number("288"), "actual_amount": "288.01",
 		"token":                "TRx-" + recoveryOrderNo,
 		"block_transaction_id": "block-" + recoveryOrderNo,
 		"status":               2,
@@ -562,7 +574,7 @@ func preparePaymentFixture(
 	productResult, err := db.ExecContext(ctx, `
 		INSERT INTO recharge_products
 			(name,fiat_currency,currency_scale,amount_minor,coin_amount,bonus_coin,status,sort_order)
-		VALUES('BEpusdt联调档位','CNY',2,2888,268,20,1,0)`)
+		VALUES('BEpusdt联调档位','USD',2,28800,288,0,1,0)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,12 +630,12 @@ func (fixture paymentFixture) configureChannel(
 	configHash := sha256.Sum256(ciphertext)
 	_, err = db.ExecContext(ctx, `
 		UPDATE payment_channels
-		SET name='USDT.TRC20',provider='bepusdt',currency='CNY',currency_scale=2,
+		SET name='USDT.TRC20',provider='bepusdt',currency=?,currency_scale=2,
 		    min_amount_minor=1,max_amount_minor=100000000,config_ciphertext=?,
 		    key_version=1,config_verified_hash=?,
 		    config_verified_at=CURRENT_TIMESTAMP(3),status=1
 		WHERE channel_key='usdt'`,
-		ciphertext, hex.EncodeToString(configHash[:]),
+		config.Fiat, ciphertext, hex.EncodeToString(configHash[:]),
 	)
 	if err != nil {
 		t.Fatal(err)

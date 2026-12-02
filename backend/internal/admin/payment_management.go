@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -27,8 +26,6 @@ const (
 	paymentProviderBEpusdt = "bepusdt"
 	paymentKeyVersion      = 1
 )
-
-var paymentCurrencyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{2,7}$`)
 
 type paymentChannelUpdateRequest struct {
 	Name           string `json:"name"`
@@ -750,6 +747,7 @@ func (h *Handler) listDetailedRechargeOrders(w http.ResponseWriter, r *http.Requ
 		       COALESCE(recharge.provider_order_no,''),recharge.client_trace_id,
 		       recharge.fiat_currency,recharge.currency_scale,recharge.amount_minor,
 		       recharge.coin_amount,recharge.bonus_coin,recharge.actual_amount,
+               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(recharge.provider_payload,'$.create.trade_type')),''),
 		       recharge.payment_address,recharge.block_transaction_id,
 		       recharge.payment_url,recharge.expires_at,recharge.status,
 		       recharge.callback_count,recharge.last_callback_status,
@@ -781,7 +779,7 @@ func (h *Handler) listDetailedRechargeOrders(w http.ResponseWriter, r *http.Requ
 			id, userID, productID, channelID                     int64
 			amountMinor, coinAmount, bonusCoin                   int64
 			orderNo, channelKey, channelName, provider           string
-			providerTradeID, fiat, actualAmount                  string
+			providerTradeID, fiat, actualAmount, tradeType       string
 			paymentAddress, blockTransactionID, paymentURL       string
 			callbackPayloadHash, failureReason                   string
 			clientTraceID                                        sql.NullString
@@ -793,7 +791,7 @@ func (h *Handler) listDetailedRechargeOrders(w http.ResponseWriter, r *http.Requ
 			&id, &orderNo, &userID, &productID, &channelID, &channelKey,
 			&channelName, &provider, &providerTradeID, &clientTraceID,
 			&fiat, &currencyScale, &amountMinor, &coinAmount, &bonusCoin,
-			&actualAmount, &paymentAddress, &blockTransactionID, &paymentURL,
+			&actualAmount, &tradeType, &paymentAddress, &blockTransactionID, &paymentURL,
 			&expiresAt, &status, &callbackCount, &callbackStatus,
 			&lastCallbackAt, &callbackPayloadHash, &failureReason,
 			&paidAt, &closedAt, &createdAt, &updatedAt,
@@ -816,7 +814,8 @@ func (h *Handler) listDetailedRechargeOrders(w http.ResponseWriter, r *http.Requ
 			"client_trace_id": clientTraceID.String, "fiat_currency": fiat,
 			"currency_scale": currencyScale, "amount_minor": amountMinor,
 			"coin_amount": coinAmount, "bonus_coin": bonusCoin,
-			"actual_amount": actualAmount, "payment_address": paymentAddress,
+			"crypto_currency": strings.ToUpper(strings.SplitN(tradeType, ".", 2)[0]),
+			"actual_amount":   actualAmount, "payment_address": paymentAddress,
 			"block_transaction_id": blockTransactionID, "block_hash": blockTransactionID,
 			"payment_url": paymentURL, "expires_at": nullTime(expiresAt),
 			"status": status, "callback_count": callbackCount,
@@ -1092,12 +1091,8 @@ func (request paymentChannelUpdateRequest) validate() error {
 	if request.Name == "" || len([]rune(request.Name)) > 100 {
 		return errors.New("名称必填且最多 100 个字")
 	}
-	if request.CurrencyScale < 0 || request.CurrencyScale > 8 {
-		return errors.New("币种精度必须在 0 到 8 之间")
-	}
-	expectedScale, supported := paymentFiatScale(request.Fiat)
-	if !supported || request.CurrencyScale != expectedScale {
-		return errors.New("法币不受支持或法币精度不匹配")
+	if request.Fiat != "USD" || request.CurrencyScale != 2 {
+		return errors.New("USDT 充值通道须以 USD 计价，精度为 2")
 	}
 	if request.MinAmountMinor < 1 || request.MaxAmountMinor < request.MinAmountMinor {
 		return errors.New("最小金额必须大于 0，最大金额不能小于最小金额")
@@ -1120,15 +1115,9 @@ func (request rechargeProductWriteRequest) validate() error {
 	if request.Name == "" || len([]rune(request.Name)) > 100 {
 		return errors.New("名称必填且最多 100 个字")
 	}
-	if !paymentCurrencyPattern.MatchString(request.FiatCurrency) {
-		return errors.New("法币代码格式无效")
-	}
-	expectedScale, supported := paymentFiatScale(request.FiatCurrency)
-	if !supported || request.CurrencyScale != expectedScale {
-		return errors.New("法币不受支持或法币精度不匹配")
-	}
-	if request.AmountMinor < 1 || request.CoinAmount < 1 || request.BonusCoin < 0 {
-		return errors.New("金额和星币数量必须为正数，赠送星币不能为负数")
+	price, valid := payment.CoinUSDMinor(request.CoinAmount)
+	if !valid || request.FiatCurrency != "USD" || request.CurrencyScale != 2 || request.AmountMinor != price || request.BonusCoin != 0 {
+		return errors.New("充值档位须按 1 星币 = 1.00 USD 定价，到账星币数等于支付美元数")
 	}
 	if request.Status != 0 && request.Status != 1 {
 		return errors.New("状态只能为启用或停用")

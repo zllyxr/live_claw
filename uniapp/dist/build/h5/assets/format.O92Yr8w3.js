@@ -1,1 +1,0 @@
-import{t as e}from"./index-B5kP7Se7.js";function n(e){return e&&"-9999"!==String(e)?`889745${e}`:"—"}function t(n){const t=Number(n||0);return Number.isFinite(t)?t>=1e4?e("core.tenThousand",{value:(t/1e4).toFixed(t>=1e5?0:1)}):String(t):"0"}function r(e){return new Promise(n=>setTimeout(n,e))}export{n as a,t as d,r as s};

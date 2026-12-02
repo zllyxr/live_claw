@@ -1,0 +1,8 @@
+{
+  "note": "充值和提现统一按 1 星币兑 1 美元，订单标价和链上转账金额分别显示。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9108875,
+  "sha256": "529adfef6ed2b9c1032a01df7b5a1a38e031910ec7fd5bbc1eec5b3d0f88a9d1"
+}

@@ -157,6 +157,7 @@ func (s *Server) compatCreateBEpusdtOrder(
 	order, err := s.payments.CreateRecharge(r.Context(), payment.CreateRequest{
 		UserID: userID, ProductID: compatInt64(r.FormValue("changeid")),
 		ClientTraceID: traceID, ClientIP: requestIP(r),
+		QuotedAmount: r.FormValue("money"), QuotedCurrency: r.FormValue("fiat_currency"), QuotedCoins: r.FormValue("coin"),
 	})
 	if err != nil {
 		s.writeCompatPaymentError(w, r, "创建 BEpusdt 充值订单", err)
@@ -224,6 +225,8 @@ func (s *Server) writeCompatPaymentError(
 	err error,
 ) {
 	switch {
+	case errors.Is(err, payment.ErrPriceChanged):
+		writeCompat(w, 409, "充值档位价格已更新，请刷新后确认金额", nil)
 	case errors.Is(err, payment.ErrInvalidRequest):
 		writeCompat(w, 400, "充值参数无效", nil)
 	case errors.Is(err, payment.ErrNotCancellable):
@@ -359,7 +362,8 @@ func (s *Server) compatGetProfit(w http.ResponseWriter, r *http.Request) {
 		"total": strconv.FormatInt(available, 10), "votes": strconv.FormatInt(available, 10),
 		"frozen": strconv.FormatInt(frozen, 10), "income": strconv.FormatInt(income, 10),
 		"expense": strconv.FormatInt(expense, 10), "has_withdraw_pin": hasPIN,
-		"tips": "提现申请提交后由后台审核，审核期间相应星币将被冻结。",
+		"payout_currency": "USD", "payout_usd_per_coin": 1,
+		"tips": "1 星币可提现 1.00 USD。提交后由后台审核，审核期间冻结相应星币。",
 	})
 }
 
@@ -536,7 +540,8 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 	accountID := compatInt64(r.PostFormValue("accountid"))
 	amount := compatInt64(r.PostFormValue("cashvote"))
 	trace := r.PostFormValue("client_trace_id")
-	if accountID < 1 || amount < 1 || !validBankClientTraceID(trace) {
+	payout, valid := payment.CoinUSDMinor(amount)
+	if accountID < 1 || !valid || !validBankClientTraceID(trace) {
 		writeCompat(w, 400, "提现账户、金额或请求编号无效", nil)
 		return
 	}
@@ -551,9 +556,13 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 
 	var previous string
 	var previousAmount, previousAccount int64
-	var previousMask string
-	var status int
-	err := tx.QueryRowContext(r.Context(), `SELECT order_no,coin_amount,account_id,account_masked,status FROM withdraw_orders WHERE user_id=? AND client_trace_id=?`, userID, trace).Scan(&previous, &previousAmount, &previousAccount, &previousMask, &status)
+	var previousMask, previousCurrency string
+	var previousPayout int64
+	var status, previousScale int
+	err := tx.QueryRowContext(r.Context(), `
+      SELECT order_no,coin_amount,account_id,account_masked,status,payout_currency,currency_scale,payout_amount_minor
+      FROM withdraw_orders WHERE user_id=? AND client_trace_id=?`, userID, trace,
+	).Scan(&previous, &previousAmount, &previousAccount, &previousMask, &status, &previousCurrency, &previousScale, &previousPayout)
 	if err == nil {
 		if previousAccount != accountID || previousAmount != amount {
 			writeCompat(w, 409, "提现请求编号已用于其他申请", nil)
@@ -563,7 +572,7 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 			writeCompat(w, 500, "读取提现申请失败", nil)
 			return
 		}
-		withdrawResult(w, previous, status, previousAmount, previousMask)
+		withdrawResult(w, previous, status, previousAmount, previousMask, previousCurrency, formatMinorAmount(previousPayout, previousScale))
 		return
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -606,20 +615,20 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 			(order_no,user_id,account_id,hold_no,coin_amount,fee_coin,payout_currency,
 			 currency_scale,payout_amount_minor,account_snapshot_ciphertext,
 			 account_masked,status,requested_ip,client_trace_id)
-		VALUES(?,?,?,?,?,0,'CNY',2,?,?,?,0,?,?)`,
-		orderNo, userID, accountID, hold.HoldNo, amount, amount, accountCipher, masked, requestIP(r), trace,
+		VALUES(?,?,?,?,?,0,'USD',2,?,?,?,0,?,?)`,
+		orderNo, userID, accountID, hold.HoldNo, amount, payout, accountCipher, masked, requestIP(r), trace,
 	)
 	if err != nil || tx.Commit() != nil {
 		writeCompat(w, 500, "创建提现申请失败", nil)
 		return
 	}
-	withdrawResult(w, orderNo, 0, amount, masked)
+	withdrawResult(w, orderNo, 0, amount, masked, "USD", formatMinorAmount(payout, 2))
 }
 
-func withdrawResult(w http.ResponseWriter, orderNo string, status int, amount int64, masked string) {
+func withdrawResult(w http.ResponseWriter, orderNo string, status int, amount int64, masked, currency, money string) {
 	writeCompat(w, 0, "提现申请已提交", map[string]any{
 		"orderid": orderNo, "order_no": orderNo, "status": strconv.Itoa(status),
-		"coin": amount, "account": masked,
+		"coin": amount, "account": masked, "currency": currency, "money": money,
 	})
 }
 
