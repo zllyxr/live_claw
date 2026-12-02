@@ -56,6 +56,7 @@
       <text>{{ closeReason }}</text>
     </view>
 
+    <CancelPaymentButton :order="order" :disabled="submitting || loading" @cancelled="afterCancel" @refresh="load(true)" />
     <button class="refresh-button" :disabled="loading" @tap="load(false)">
       {{ loading ? t("commerce.common.refreshing") : t("commerce.common.refreshStatus") }}
     </button>
@@ -64,6 +65,7 @@
 </template>
 
 <script setup lang="ts">
+import CancelPaymentButton from "@/components/CancelPaymentButton.vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { onLoad, onPullDownRefresh, onShow } from "@dcloudio/uni-app";
 import { getRechargeOrderStatus, getWalletBalance, submitBankPaymentProof } from "@/api/services";
@@ -80,6 +82,7 @@ const loading = ref(false);
 const submitting = ref(false);
 const proofPath = ref("");
 const now = ref(Date.now());
+let loadSequence = 0;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let clockTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -100,7 +103,7 @@ const countdownText = computed(() => {
   const seconds = remainingSeconds.value;
   return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
 });
-const stageTitle = computed(() => ({
+const stageTitle = computed(() => Number(order.value?.status) === 6 ? t("commerce.cancelPayment.done") : ({
   waiting_assignment: t("commerce.bankTransfer.stage.waitingAssignment"),
   awaiting_payment: t("commerce.bankTransfer.stage.awaitingPayment"),
   review_pending: t("commerce.bankTransfer.stage.reviewPending"),
@@ -115,16 +118,25 @@ const stageDescription = computed(() => ({
   closed: t("commerce.bankTransfer.description.closed")
 } as Record<string, string>)[stage.value] || t("commerce.bankTransfer.description.default"));
 
+function afterCancel() {
+  loadSequence++;
+  loading.value = false;
+  if (order.value) order.value = { ...order.value, status: "6", bank_stage: "closed", bank_account: undefined };
+  void load(true);
+}
+
 async function load(silent = true) {
   if (!requireLogin() || !orderNo.value || loading.value) return;
   loading.value = true;
+  const sequence = ++loadSequence;
+  const uid = String(getSession().uid || "");
   try {
     const result = await getRechargeOrderStatus(orderNo.value);
+    if (sequence !== loadSequence || uid !== String(getSession().uid || "")) return;
     if (!result || String(result.channel || "") !== "bank") throw new Error(t("commerce.bankTransfer.orderMissing"));
     order.value = result;
-    const uid = String(getSession().uid || "");
     if (["paid", "closed"].includes(String(result.bank_stage || ""))) {
-      clearPendingPayment(uid);
+      clearPendingPayment(uid, orderNo.value);
       if (result.bank_stage === "paid") {
         void getWalletBalance();
       }
@@ -134,7 +146,7 @@ async function load(silent = true) {
   } catch (error: any) {
     if (!silent) uni.showToast({ title: error?.message || t("commerce.common.orderRefreshFailed"), icon: "none" });
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
     uni.stopPullDownRefresh();
   }
 }

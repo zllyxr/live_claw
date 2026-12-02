@@ -1050,6 +1050,7 @@ const messages = {
     "newVersionInstallFailed": "Không thể cài đặt phiên bản mới"
   },
   "commerce": {
+    "cancelPayment": {"action": "Hủy thanh toán", "confirm": "Hủy đơn {order}? Nếu đã chuyển tiền, hãy giữ đơn và chờ xác nhận.", "confirmButton": "Hủy đơn", "keep": "Giữ đơn", "done": "Đã hủy"},
     "common": {
       "add": "Thêm",
       "all": "Tất cả",

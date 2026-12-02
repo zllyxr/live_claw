@@ -100,6 +100,8 @@
         </view>
 
         <view v-if="type === 'charge'" class="record-actions">
+          <CancelPaymentButton :order="row" :disabled="loading || !!refreshingOrderNo"
+            @cancelled="onOrderCancelled" @refresh="refresh" />
           <button
             class="order-action secondary"
             :disabled="!orderNoOf(row) || refreshingOrderNo === orderNoOf(row)"
@@ -127,6 +129,7 @@
 </template>
 
 <script setup lang="ts">
+import CancelPaymentButton from "@/components/CancelPaymentButton.vue";
 import { computed, ref } from "vue";
 import { onLoad, onPullDownRefresh, onReachBottom, onShow } from "@dcloudio/uni-app";
 import EmptyState from "@/components/EmptyState.vue";
@@ -235,6 +238,7 @@ function statusOf(row: AnyRecord) {
 }
 
 function localizedRechargeStatus(order: RechargeOrder) {
+  if (Number(order.status) === 6) return t("commerce.cancelPayment.done");
   const provided = String(order.status_text || "").trim();
   const knownProvided = ["订单已创建", "等待支付", "已到账", "支付失败", "已关闭", "已退款", "未知状态"];
   if (provided && !knownProvided.includes(provided)) return provided;
@@ -352,6 +356,7 @@ function canContinueRow(row: AnyRecord) {
 
 function continueLabel(row: AnyRecord) {
   const order = row as RechargeOrder;
+  if (rechargeStatusCode(order) === 6) return t("commerce.cancelPayment.done");
   if (String(order.channel || "").toLowerCase() === "bank") {
     return ({
       waiting_assignment: t("commerce.walletDetail.waitingAssignment"),
@@ -380,6 +385,16 @@ function continueLabel(row: AnyRecord) {
   return rechargePaymentUrl(order)
     ? t("commerce.recharge.continuePayment")
     : t("commerce.walletDetail.cashierUnavailable");
+}
+
+function onOrderCancelled(orderNo: string) {
+  orderStatusRequestSequence++;
+  pendingReturnRequestSequence++;
+  refreshingOrderNo.value = "";
+  rows.value = rows.value.map(row => orderNoOf(row) === orderNo
+    ? { ...row, status: "6", status_text: t("commerce.cancelPayment.done"), payment_url: "", payurl: "", url: "" }
+    : row);
+  refresh();
 }
 
 async function refreshRechargeOrder(row: AnyRecord) {
@@ -855,6 +870,7 @@ onReachBottom(() => void load(false));
 }
 
 .record-actions {
+  flex-wrap: wrap;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14rpx;

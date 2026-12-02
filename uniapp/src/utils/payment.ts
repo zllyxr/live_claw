@@ -63,6 +63,7 @@ export function rechargeStatusCode(order?: RechargeOrder) {
 }
 
 export function rechargeStatusText(order?: RechargeOrder) {
+  if (rechargeStatusCode(order) === 6) return t("commerce.cancelPayment.done");
   const provided = valueText(order?.status_text);
   if (provided) {
     return provided;
@@ -107,7 +108,13 @@ export function rechargeIsPaid(order?: RechargeOrder) {
 }
 
 export function rechargeIsTerminal(order?: RechargeOrder) {
-  return [2, 3, 4, 5].includes(rechargeStatusCode(order));
+  return [2, 3, 4, 5, 6].includes(rechargeStatusCode(order));
+}
+
+export function canCancelRecharge(order?: RechargeOrder) {
+  return Boolean(order && rechargeOrderNo(order) && ["0", "1"].includes(valueText(order.status)) &&
+    !rechargeIsExpired(order) && !order.block_transaction_id && !Number(order.proof_id) &&
+    order.bank_stage !== "review_pending");
 }
 
 export function canContinueRecharge(order?: RechargeOrder, now = Date.now()) {
@@ -335,7 +342,8 @@ export function savePendingPayment(uid: string, order: RechargeOrder) {
   return item;
 }
 
-export function clearPendingPayment(uid: string) {
+export function clearPendingPayment(uid: string, orderNo?: string) {
+  if (orderNo && readPendingPayment(uid)?.orderNo !== orderNo) return;
   const normalizedUID = validUID(uid);
   if (!normalizedUID) {
     return;

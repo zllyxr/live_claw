@@ -27,10 +27,6 @@ func (c *bepusdtClient) createTransaction(
 	config paymentconfig.ChannelConfig,
 	request providerCreateRequest,
 ) (providerOrder, error) {
-	endpoint, err := providerEndpoint(config.APIBaseURL, "/api/v1/order/create-transaction")
-	if err != nil {
-		return providerOrder{}, ErrChannelNotReady
-	}
 	fields := map[string]any{
 		"order_id":     request.OrderNo,
 		"amount":       json.Number(request.Amount),
@@ -41,42 +37,9 @@ func (c *bepusdtClient) createTransaction(
 		"redirect_url": request.RedirectURL,
 		"timeout":      request.TimeoutSeconds,
 	}
-	signature, err := signFields(fields, config.APIToken)
+	responseBody, err := c.request(ctx, config, "/api/v1/order/create-transaction", fields, true)
 	if err != nil {
-		return providerOrder{}, ErrInvalidRequest
-	}
-	fields["signature"] = signature
-	body, err := json.Marshal(fields)
-	if err != nil {
-		return providerOrder{}, ErrInvalidRequest
-	}
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return providerOrder{}, ErrProvider
-	}
-	publicURL, err := url.Parse(config.PublicBaseURL)
-	if err != nil {
-		return providerOrder{}, ErrChannelNotReady
-	}
-	httpRequest.Host = publicURL.Host
-	httpRequest.Header.Set("Content-Type", "application/json")
-	httpRequest.Header.Set("Accept", "application/json")
-	httpRequest.Header.Set("User-Agent", "claw-v2/bepusdt")
-	httpRequest.Header.Set("X-Forwarded-Host", publicURL.Host)
-	httpRequest.Header.Set("X-Forwarded-Proto", publicURL.Scheme)
-
-	response, err := c.httpClient.Do(httpRequest)
-	if err != nil {
-		return providerOrder{}, fmt.Errorf("%w: provider unavailable", ErrProvider)
-	}
-	defer response.Body.Close()
-	limited := io.LimitReader(response.Body, maxProviderResponseBody+1)
-	responseBody, err := io.ReadAll(limited)
-	if err != nil || len(responseBody) > maxProviderResponseBody {
-		return providerOrder{}, fmt.Errorf("%w: invalid provider response", ErrProvider)
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return providerOrder{}, fmt.Errorf("%w: provider HTTP status %d", ErrProvider, response.StatusCode)
+		return providerOrder{}, err
 	}
 	var payload struct {
 		StatusCode int    `json:"status_code"`
@@ -181,4 +144,51 @@ func fiatScale(fiat string) int {
 		return 0
 	}
 	return 2
+}
+
+func (c *bepusdtClient) request(ctx context.Context, config paymentconfig.ChannelConfig, endpointPath string, fields map[string]any, signed bool) ([]byte, error) {
+	endpoint, err := providerEndpoint(config.APIBaseURL, endpointPath)
+	if err != nil {
+		return nil, ErrChannelNotReady
+	}
+	if signed {
+		signature, err := signFields(fields, config.APIToken)
+		if err != nil {
+			return nil, ErrInvalidRequest
+		}
+		fields["signature"] = signature
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return nil, ErrInvalidRequest
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, ErrProvider
+	}
+	publicURL, err := url.Parse(config.PublicBaseURL)
+	if err != nil {
+		return nil, ErrChannelNotReady
+	}
+	httpRequest.Host = publicURL.Host
+	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("Accept", "application/json")
+	httpRequest.Header.Set("User-Agent", "claw-v2/bepusdt")
+	httpRequest.Header.Set("X-Forwarded-Host", publicURL.Host)
+	httpRequest.Header.Set("X-Forwarded-Proto", publicURL.Scheme)
+
+	response, err := c.httpClient.Do(httpRequest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: provider unavailable", ErrProvider)
+	}
+	defer response.Body.Close()
+	limited := io.LimitReader(response.Body, maxProviderResponseBody+1)
+	responseBody, err := io.ReadAll(limited)
+	if err != nil || len(responseBody) > maxProviderResponseBody {
+		return nil, fmt.Errorf("%w: invalid provider response", ErrProvider)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("%w: provider HTTP status %d", ErrProvider, response.StatusCode)
+	}
+	return responseBody, nil
 }

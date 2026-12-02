@@ -1,0 +1,8 @@
+{
+  "note": "充值页和充值记录支持取消未付款订单。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9108652,
+  "sha256": "9dacf9ec8618c7adcc18992675948b847238ff19bce1aafff61e2adfb6c5909d"
+}

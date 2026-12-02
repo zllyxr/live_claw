@@ -1,4 +1,5 @@
 const zhCN = {
+  cancelPayment: {"action": "取消支付", "confirm": "确定取消订单 {order}？如已转账，请保留订单并等待到账。", "confirmButton": "确认取消", "keep": "保留订单", "done": "已取消"},
   common: {
     add: "添加",
     all: "全部",
@@ -425,6 +426,7 @@ const zhCN = {
 };
 
 const enUS = {
+  cancelPayment: {"action": "Cancel payment", "confirm": "Cancel order {order}? If you have transferred funds, keep the order and wait for confirmation.", "confirmButton": "Cancel order", "keep": "Keep order", "done": "Cancelled"},
   common: {
     add: "Add",
     all: "All",
@@ -850,6 +852,7 @@ const enUS = {
   }
 };
 const jaJP = {
+  cancelPayment: {"action": "支払いをキャンセル", "confirm": "注文 {order} をキャンセルしますか？送金済みの場合は注文を保持し、入金確認をお待ちください。", "confirmButton": "取り消す", "keep": "注文を保持", "done": "キャンセル済み"},
   common: {
     add: "追加",
     all: "すべて",
@@ -1275,6 +1278,7 @@ const jaJP = {
   }
 };
 const koKR = {
+  cancelPayment: {"action": "결제 취소", "confirm": "주문 {order}을 취소할까요? 이미 송금했다면 주문을 유지하고 입금 확인을 기다려 주세요.", "confirmButton": "취소 확인", "keep": "주문 유지", "done": "취소됨"},
   common: {
     add: "추가",
     all: "전체",

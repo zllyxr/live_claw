@@ -1224,3 +1224,43 @@ func paymentChannelAuditData(
 		"token_configured": tokenConfigured,
 	}
 }
+
+func (h *Handler) cancelRecharge(w http.ResponseWriter, r *http.Request) {
+	id, err := positivePathID(r)
+	if err != nil {
+		httpx.Error(w, httpx.RequestID(r.Context()), 400, 400, "订单编号无效")
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	if body.Reason == "" || len([]rune(body.Reason)) > 500 {
+		httpx.Error(w, httpx.RequestID(r.Context()), 400, 400, "请输入 1 至 500 字取消原因")
+		return
+	}
+	ctx := r.Context()
+	var uid int64
+	var orderNo string
+	err = h.db.QueryRowContext(ctx, "SELECT user_id,order_no FROM recharge_orders WHERE id=?", id).Scan(&uid, &orderNo)
+	if err == nil {
+		err = h.payments.CancelRecharge(ctx, uid, orderNo, body.Reason, func(tx *sql.Tx, id int64, status int) error {
+			return auditAdmin(ctx, tx, r, "payment.recharge.cancel", "recharge_order", id, map[string]any{"status": status}, map[string]any{"status": payment.OrderStatusCancelled, "reason": body.Reason})
+		})
+	}
+	switch {
+	case err == nil:
+		httpx.OK(w, httpx.RequestID(ctx), map[string]any{"order_no": orderNo, "status": payment.OrderStatusCancelled})
+	case errors.Is(err, sql.ErrNoRows) || errors.Is(err, payment.ErrOrderNotFound):
+		httpx.Error(w, httpx.RequestID(ctx), 404, 404, "充值订单不存在")
+	case errors.Is(err, payment.ErrNotCancellable):
+		httpx.Error(w, httpx.RequestID(ctx), 409, 409, "订单当前无法取消，请刷新查看付款或凭证状态")
+	case errors.Is(err, payment.ErrProvider) || errors.Is(err, payment.ErrChannelNotReady):
+		httpx.Error(w, httpx.RequestID(ctx), 502, 502, "网关尚未确认取消，请稍后重试")
+	default:
+		httpx.Error(w, httpx.RequestID(ctx), 500, 500, "取消充值订单失败")
+	}
+}

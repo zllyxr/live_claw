@@ -15,6 +15,7 @@ import (
 
 	"github.com/zllyxr/live_claw/backend/internal/bankpayment"
 	"github.com/zllyxr/live_claw/backend/internal/idgen"
+	"github.com/zllyxr/live_claw/backend/internal/payment"
 	"github.com/zllyxr/live_claw/backend/internal/storage"
 )
 
@@ -201,6 +202,9 @@ func (s *Server) compatBankRechargeByReference(
 		bankpayment.StagePaid:              "已到账",
 		bankpayment.StageClosed:            "已关闭",
 	}[stage]
+	if status == payment.OrderStatusCancelled {
+		statusText = "已取消"
+	}
 	result := map[string]any{
 		"id": strconv.FormatInt(id, 10), "orderid": orderNo, "order_no": orderNo,
 		"product_id": strconv.FormatInt(productID, 10), "client_trace_id": traceID,
@@ -220,7 +224,7 @@ func (s *Server) compatBankRechargeByReference(
 		"addtime": strconv.FormatInt(createdAt.Unix(), 10), "created_at": strconv.FormatInt(createdAt.Unix(), 10),
 		"updated_at": strconv.FormatInt(updatedAt.Unix(), 10), "payment_url": "", "payurl": "", "url": "",
 	}
-	if accountID > 0 {
+	if accountID > 0 && status != payment.OrderStatusCancelled {
 		if s.bankCipher == nil || snapshotVersion != bankpayment.KeyVersion {
 			return nil, false, errors.New("bank account snapshot is unavailable")
 		}

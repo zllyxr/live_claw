@@ -12,7 +12,7 @@ func Stage(orderStatus int, assigned bool, hasPendingProof bool) string {
 	switch orderStatus {
 	case 2:
 		return StagePaid
-	case 3, 4, 5:
+	case 3, 4, 5, 6:
 		return StageClosed
 	}
 	if hasPendingProof {

@@ -8,12 +8,13 @@ import (
 const (
 	USDTChannelKey = "usdt"
 
-	OrderStatusCreated  = 0
-	OrderStatusPaying   = 1
-	OrderStatusPaid     = 2
-	OrderStatusFailed   = 3
-	OrderStatusClosed   = 4
-	OrderStatusRefunded = 5
+	OrderStatusCreated   = 0
+	OrderStatusPaying    = 1
+	OrderStatusPaid      = 2
+	OrderStatusFailed    = 3
+	OrderStatusClosed    = 4
+	OrderStatusRefunded  = 5
+	OrderStatusCancelled = 6
 )
 
 var (
@@ -23,6 +24,7 @@ var (
 	ErrOrderNotFound     = errors.New("recharge order was not found")
 	ErrInvalidRequest    = errors.New("invalid payment request")
 	ErrIdempotencyReuse  = errors.New("payment idempotency key was reused")
+	ErrNotCancellable    = errors.New("order cannot be cancelled in its current state")
 	ErrProvider          = errors.New("payment provider request failed")
 	ErrInvalidCallback   = errors.New("invalid payment callback")
 	ErrInvalidSignature  = errors.New("invalid payment callback signature")

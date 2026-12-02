@@ -78,6 +78,8 @@
         <text class="pending-number">{{ pending.orderNo }}</text>
       </view>
       <view class="pending-actions">
+        <CancelPaymentButton :order="mergedPendingOrder({}, pending)" :disabled="checkingPending"
+          @cancelled="checkPendingOrder(true)" @refresh="checkPendingOrder(true)" />
         <button
           v-if="pending.paymentUrl || pending.channel === 'bank'"
           class="pending-continue-button"
@@ -99,6 +101,7 @@
 </template>
 
 <script setup lang="ts">
+import CancelPaymentButton from "@/components/CancelPaymentButton.vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { onPullDownRefresh, onShow } from "@dcloudio/uni-app";
 import EmptyState from "@/components/EmptyState.vue";
@@ -403,6 +406,7 @@ function mergedPendingOrder(order: RechargeOrder, stored: PendingPayment): Recha
 }
 
 function localizedRechargeStatus(order: RechargeOrder) {
+  if (Number(order.status) === 6) return t("commerce.cancelPayment.done");
   const provided = firstText(order.status_text);
   const knownProvided = ["订单已创建", "等待支付", "已到账", "支付失败", "已关闭", "已退款", "未知状态"];
   if (provided && !knownProvided.includes(provided)) return provided;
@@ -943,6 +947,7 @@ onPullDownRefresh(() => {
 }
 
 .pending-actions {
+  flex-wrap: wrap;
   display: flex;
   flex: 0 0 auto;
   align-items: center;

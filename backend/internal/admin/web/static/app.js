@@ -905,7 +905,7 @@
       { label: "星币", render: (row) => formatNumber(row.coin_amount) },
       { label: "状态", render: (row) => statusTag(row.status, {
         0: ["已创建", "warn"], 1: ["支付中", "warn"], 2: ["已支付", "ok"],
-        3: ["失败", "bad"], 4: ["已关闭", "bad"], 5: ["已退款", "warn"]
+        3: ["失败", "bad"], 4: ["已关闭", "bad"], 5: ["已退款", "warn"], 6: ["已取消", ""]
       }) },
       { label: "操作", render: (row) => has("wallet.review") && [0, 1].includes(Number(row.status)) ?
         button("异常人工入账", "recharge-mark-paid", row.id, "layui-btn-danger") : "—" }
@@ -1168,22 +1168,21 @@
       { label: "状态", render: (row) => statusTag(row.status, {
         0: [row.provider === "manual_bank" ? "待分配" : "已创建", "warn"],
         1: [row.bank_stage === "review_pending" ? "凭证待审核" : "支付中", "warn"], 2: ["已支付", "ok"],
-        3: ["失败", "bad"], 4: ["已关闭", "bad"], 5: ["已退款", "warn"]
+        3: ["失败", "bad"], 4: ["已关闭", "bad"], 5: ["已退款", "warn"], 6: ["已取消", ""]
       }) },
       {
         label: "操作",
         render: (row) => {
           if (!has("wallet.review")) return "—";
-          if (row.provider === "bepusdt" && row.provider_trade_id && [0, 1].includes(Number(row.status))) {
-            return button("核验补账", "payment-recharge-mark-paid", row.id, "layui-btn-danger");
-          }
-          if (row.provider !== "manual_bank") return "—";
           const controls = [];
-          if (row.bank_stage === "waiting_assignment") {
+          if ([0, 1].includes(Number(row.status)) && row.bank_stage !== "review_pending" && !row.block_transaction_id) {
+            controls.push(button("取消支付订单", "payment-recharge-cancel", row.id, "layui-btn-danger"));
+          }
+          if (row.provider === "bepusdt" && row.provider_trade_id && [0, 1].includes(Number(row.status))) {
+            controls.push(button("核验补账", "payment-recharge-mark-paid", row.id, "layui-btn-danger"));
+          }
+          if (row.provider === "manual_bank" && row.bank_stage === "waiting_assignment") {
             controls.push(button("分配银行卡", "payment-bank-assign", row.id, "layui-btn-normal"));
-            controls.push(button("关闭", "payment-bank-close", row.id, "layui-btn-danger"));
-          } else if (row.bank_stage === "awaiting_payment") {
-            controls.push(button("关闭", "payment-bank-close", row.id, "layui-btn-danger"));
           } else if (row.bank_stage === "review_pending") {
             controls.push(button("查看凭证", "payment-bank-proof-view", row.id, "layui-btn-normal"));
             controls.push(button("确认到账", "payment-bank-proof-approve", row.id, "layui-btn-warm"));
@@ -3423,22 +3422,22 @@
         });
       });
     }
-    if (action === "payment-bank-close") {
+    if (action === "payment-recharge-cancel") {
       const row = cached("paymentRecharges", id);
       if (!row) {
         notify("充值订单数据已刷新，请重试", true);
         return;
       }
-      return openForm("关闭银行卡充值订单", [
+      return openForm("取消支付订单", [
         { name: "order_no", label: "平台订单", value: row.order_no, readonly: true, wide: true },
-        { name: "reason", label: "关闭原因（必填）", type: "textarea", wide: true }
+        { name: "reason", label: "取消原因（必填）", type: "textarea", wide: true }
       ], (values) => {
         const reason = String(values.reason || "").trim();
-        if (!reason || [...reason].length > 500) throw new Error("关闭原因必填且不能超过500字");
-        if (!window.confirm("订单关闭后用户必须重新下单，确认关闭？")) {
+        if (!reason || [...reason].length > 500) throw new Error("请输入 1 至 500 字取消原因");
+        if (!window.confirm("订单关闭后用户必须重新下单，确认取消订单？")) {
           throw new Error("操作已取消，本次未关闭订单");
         }
-        return api("/admin/api/payments/recharges/" + encodeURIComponent(id) + "/close-bank", {
+        return api("/admin/api/payments/recharges/" + encodeURIComponent(id) + "/cancel", {
           method: "POST", body: { reason }
         });
       });

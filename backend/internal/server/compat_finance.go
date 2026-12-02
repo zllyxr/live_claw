@@ -22,6 +22,8 @@ func (s *Server) compatFinance(w http.ResponseWriter, r *http.Request, service s
 		s.compatCreateBankRechargeOrder(w, r)
 	case "Charge.getAliOrder", "Charge.getWxOrder", "Charge.getBraintreePaypalOrder", "Charge.getUsdtOrder":
 		s.compatCreateRechargeOrder(w, r, service)
+	case "Charge.cancelOrder":
+		s.compatCancelRecharge(w, r)
 	case "Charge.orderStatus", "Charge.getOrderStatus":
 		s.compatRechargeOrderStatus(w, r)
 	case "User.getProfit":
@@ -163,6 +165,27 @@ func (s *Server) compatCreateBEpusdtOrder(
 	writeCompat(w, 0, "充值订单已创建", compatPaymentOrder(order))
 }
 
+func (s *Server) compatCancelRecharge(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeCompat(w, 405, "请使用 POST 取消订单", nil)
+		return
+	}
+	uid, ok := s.requireCompatUser(w, r)
+	if !ok {
+		return
+	}
+	if s.payments == nil {
+		writeCompat(w, 503, "支付服务未配置", nil)
+		return
+	}
+	orderNo := strings.TrimSpace(r.FormValue("order_no"))
+	if err := s.payments.CancelRecharge(r.Context(), uid, orderNo, "用户取消支付", nil); err != nil {
+		s.writeCompatPaymentError(w, r, "取消充值订单", err)
+		return
+	}
+	writeCompat(w, 0, "订单已取消", map[string]any{"order_no": orderNo, "status": "6", "status_text": "已取消"})
+}
+
 func (s *Server) compatRechargeOrderStatus(w http.ResponseWriter, r *http.Request) {
 	userID, ok := s.requireCompatUser(w, r)
 	if !ok {
@@ -203,6 +226,8 @@ func (s *Server) writeCompatPaymentError(
 	switch {
 	case errors.Is(err, payment.ErrInvalidRequest):
 		writeCompat(w, 400, "充值参数无效", nil)
+	case errors.Is(err, payment.ErrNotCancellable):
+		writeCompat(w, 409, "订单当前无法取消，请刷新查看付款或凭证状态", nil)
 	case errors.Is(err, payment.ErrIdempotencyReuse):
 		writeCompat(w, 409, "充值请求标识已用于其他档位", nil)
 	case errors.Is(err, payment.ErrProductNotFound):
@@ -796,6 +821,8 @@ func rechargeStatusText(status int) string {
 		return "已关闭"
 	case 5:
 		return "已退款"
+	case payment.OrderStatusCancelled:
+		return "已取消"
 	default:
 		return "未知状态"
 	}

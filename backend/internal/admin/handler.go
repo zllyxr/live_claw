@@ -20,6 +20,7 @@ import (
 	"github.com/zllyxr/live_claw/backend/internal/httpx"
 	"github.com/zllyxr/live_claw/backend/internal/live"
 	"github.com/zllyxr/live_claw/backend/internal/mailer"
+	"github.com/zllyxr/live_claw/backend/internal/payment"
 	"github.com/zllyxr/live_claw/backend/internal/paymentconfig"
 	"github.com/zllyxr/live_claw/backend/internal/storage"
 	"github.com/zllyxr/live_claw/backend/internal/wallet"
@@ -47,6 +48,7 @@ type Handler struct {
 	storage            *storage.Service
 	wallet             *wallet.Service
 	liveProbe          liveSourceProber
+	payments           *payment.Service
 	paymentCipher      *paymentconfig.Cipher
 	bankPaymentCipher  *bankpayment.Cipher
 	paymentHTTPClient  *http.Client
@@ -119,6 +121,10 @@ func New(
 	if err != nil {
 		return nil, err
 	}
+	payments, err := payment.New(db, walletService, dataEncryptionKey, publicURL, payment.Options{})
+	if err != nil {
+		return nil, err
+	}
 	bankPaymentCipher, err := bankpayment.NewCipher(dataEncryptionKey)
 	if err != nil {
 		return nil, err
@@ -147,6 +153,7 @@ func New(
 		storage:           storageService,
 		wallet:            walletService,
 		liveProbe:         liveProbe,
+		payments:          payments,
 		paymentCipher:     paymentCipher,
 		bankPaymentCipher: bankPaymentCipher,
 		paymentHTTPClient: newPaymentHTTPClient(),
@@ -222,6 +229,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/payments/recharges", h.requireAPI("payments.read", false, h.listDetailedRechargeOrders))
 	mux.HandleFunc("POST /admin/api/payments/recharges/{id}/mark-paid", h.requireAPI("wallet.review", true, h.markRechargePaid))
 	mux.HandleFunc("POST /admin/api/payments/recharges/{id}/assign-bank", h.requireAPI("wallet.review", true, h.assignRechargeBankAccount))
+	mux.HandleFunc("POST /admin/api/payments/recharges/{id}/cancel", h.requireAPI("wallet.review", true, h.cancelRecharge))
 	mux.HandleFunc("POST /admin/api/payments/recharges/{id}/close-bank", h.requireAPI("wallet.review", true, h.closeBankRecharge))
 	mux.HandleFunc("GET /admin/api/payments/recharges/{id}/bank-proof", h.requireAPI("wallet.review", false, h.bankRechargeProof))
 	mux.HandleFunc("POST /admin/api/payments/recharges/{id}/bank-proof/approve", h.requireAPI("wallet.review", true, h.approveBankRechargeProof))

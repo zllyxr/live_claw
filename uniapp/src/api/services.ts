@@ -449,6 +449,10 @@ export function createCoinOrder(
   });
 }
 
+export function cancelRechargeOrder(orderNo: string) {
+  return firstInfo<RechargeOrder>("Charge.cancelOrder", { order_no: orderNo }, { method: "POST" });
+}
+
 export function getRechargeOrderStatus(orderNo: string) {
   const normalized = String(orderNo || "").trim();
   if (!normalized) {
