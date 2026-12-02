@@ -54,7 +54,11 @@ func TestLiveBotAdminSettingsAndTemplates(t *testing.T) {
 	grant := func(key string) {
 		exec("INSERT INTO admin_role_permissions(role_id,permission_id) SELECT ?,id FROM admin_permissions WHERE permission_key=?", role, key)
 	}
+	revoke := func(key string) {
+		exec("DELETE FROM admin_role_permissions WHERE role_id=? AND permission_id=(SELECT id FROM admin_permissions WHERE permission_key=?)", role, key)
+	}
 	grant("live.rooms.read")
+	grant("live.rooms.write")
 	session, err := authService.Login(ctx, "bot-test-admin", password, "127.0.0.1", "fixture")
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +86,8 @@ func TestLiveBotAdminSettingsAndTemplates(t *testing.T) {
 	token, csrf := session.Token, session.CSRFToken
 	call("GET", "settings", nil, "", "", 401)
 	call("GET", "settings", nil, token, "", 403)
-	grant("live.read")
+	call("GET", "phrases", nil, token, "", 403)
+	grant("live.bot.read")
 	get := func(path string) map[string]any { return call("GET", path, nil, token, "", 200) }
 	post := func(path string, body any, want int) map[string]any {
 		return call("POST", path, body, token, csrf, want)
@@ -94,7 +99,14 @@ func TestLiveBotAdminSettingsAndTemplates(t *testing.T) {
 		t.Fatal("wrong defaults")
 	}
 	post("settings", speed(2, 1), 403)
-	grant("live.write")
+	post("phrases", nil, 403)
+	post("phrases/1", nil, 403)
+	revoke("live.bot.read")
+	grant("live.bot.settings.write")
+	get("settings")
+	get("phrases")
+	post("phrases", nil, 403)
+	post("phrases/1", nil, 403)
 	call("POST", "settings", speed(2, 1), token, "", 403)
 	post("settings", speed(0, 1), 400)
 	post("settings", speed(1441, 1), 400)
@@ -107,6 +119,11 @@ func TestLiveBotAdminSettingsAndTemplates(t *testing.T) {
 		t.Fatal("interval not persisted")
 	}
 	post("settings", speed(1, 3), 200)
+	revoke("live.bot.settings.write")
+	grant("live.bot.phrases.write")
+	get("settings")
+	get("phrases")
+	post("settings", speed(2, 4), 403)
 	phrase := func(body string, enabled bool, version int) map[string]any {
 		return map[string]any{"body": body, "enabled": enabled, "version": version}
 	}
@@ -128,6 +145,10 @@ func TestLiveBotAdminSettingsAndTemplates(t *testing.T) {
 	if get("phrases?enabled=1&q=QA")["total"] != float64(0) {
 		t.Fatal("disabled phrase still active")
 	}
+	revoke("live.bot.phrases.write")
+	call("GET", "settings", nil, token, "", 403)
+	call("GET", "phrases", nil, token, "", 403)
+	post(path, phrase("QA终稿", true, 3), 403)
 	var audit int
 	if err = db.QueryRow("SELECT COUNT(*) FROM audit_logs WHERE action LIKE 'live.bot.%' AND actor_id=?", actor).Scan(&audit); err != nil || audit != 6 {
 		t.Fatalf("audit count %d: %v", audit, err)

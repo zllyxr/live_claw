@@ -4,7 +4,7 @@
 
   function loadApplication() {
     var script = document.createElement("script");
-    script.src = "/admin/static/app.js?v=20261201-live-bot-settings";
+    script.src = "/admin/static/app.js?v=20261202-live-bot-permissions";
     script.async = false;
     document.body.appendChild(script);
   }

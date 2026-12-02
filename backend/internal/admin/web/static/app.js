@@ -137,6 +137,7 @@
   function has(permission) {
     const grants = state.me && state.me.permissions || [];
     return grants.includes(permission) ||
+      (permission === "live.bot.read" && (grants.includes("live.bot.settings.write") || grants.includes("live.bot.phrases.write"))) ||
       (permission === "live.rooms.read" && grants.includes("live.read")) ||
       (permission === "live.rooms.write" && grants.includes("live.write"));
   }
@@ -1254,7 +1255,7 @@
     if (!isCurrentRouteLoad(loadContext)) return;
     state.cache.botSettings = settings;
     state.cache.botPhrases = data.items;
-    const canEdit = has("live.write");
+    const canEditPhrases = has("live.bot.phrases.write");
     const filter = '<label class="table-page-size"><span>状态</span><select data-bot-phrase-status>' +
       [["", "全部"], ["1", "启用"], ["0", "停用"]].map(([value, label]) =>
         '<option value="' + value + '"' + (value === state.botPhraseStatus ? " selected" : "") + '>' + label + '</option>'
@@ -1262,15 +1263,15 @@
     const rows = table([
       { label: "话术内容", key: "body", className: "wrap" },
       { label: "状态", render: row => statusTag(Number(row.enabled), { 1: ["启用", "ok"], 0: ["停用", ""] }) },
-      { label: "操作", render: row => canEdit ? button("编辑", "bot-phrase-edit", row.id) : "—" }
+      { label: "操作", render: row => canEditPhrases ? button("编辑", "bot-phrase-edit", row.id) : "—" }
     ], data.items, {
       key: "botPhrases", page: data.page, pageSize: data.page_size, total: data.total, hasMore: data.has_more,
       remote: { path, params, cacheName: "botPhrases" },
-      toolbar: filter + (canEdit ? button("新增话术", "bot-phrase-create", "") : "")
+      toolbar: filter + (canEditPhrases ? button("新增话术", "bot-phrase-create", "") : "")
     });
     content.innerHTML = panel("全局发言间隔", "适用于所有在线直播间，按每个观看账号单独计时。",
       '<div class="table-toolbar"><strong>每个账号每 ' + esc(settings.interval_minutes) + ' 分钟发 1 条</strong> ' +
-      (canEdit ? button("调整间隔", "bot-settings-edit", "") : "") + '</div>') +
+      (has("live.bot.settings.write") ? button("调整间隔", "bot-settings-edit", "") : "") + '</div>') +
       panel("话术模板", "可按内容搜索。停用的话术会退出发送列表。", rows);
   }
 

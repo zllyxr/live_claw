@@ -230,11 +230,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/api/games/{id}", h.requireAPI("games.write", true, h.updateGame))
 	mux.HandleFunc("POST /admin/api/games/venues/{id}", h.requireAPI("games.write", true, h.updateGameVenue))
 	mux.HandleFunc("GET /admin/api/games/settlements", h.requireAPI("games.read", false, h.listGameSettlements))
-	mux.HandleFunc("GET /admin/api/live/bot/settings", h.requireAPI("live.read", false, h.getLiveBotSettings))
-	mux.HandleFunc("POST /admin/api/live/bot/settings", h.requireAPI("live.write", true, h.saveLiveBotSettings))
-	mux.HandleFunc("GET /admin/api/live/bot/phrases", h.requireAPI("live.read", false, h.listLiveBotPhrases))
-	mux.HandleFunc("POST /admin/api/live/bot/phrases", h.requireAPI("live.write", true, h.saveLiveBotPhrase))
-	mux.HandleFunc("POST /admin/api/live/bot/phrases/{id}", h.requireAPI("live.write", true, h.saveLiveBotPhrase))
+	mux.HandleFunc("GET /admin/api/live/bot/settings", h.requireAPI("live.bot.read", false, h.getLiveBotSettings))
+	mux.HandleFunc("POST /admin/api/live/bot/settings", h.requireAPI("live.bot.settings.write", true, h.saveLiveBotSettings))
+	mux.HandleFunc("GET /admin/api/live/bot/phrases", h.requireAPI("live.bot.read", false, h.listLiveBotPhrases))
+	mux.HandleFunc("POST /admin/api/live/bot/phrases", h.requireAPI("live.bot.phrases.write", true, h.saveLiveBotPhrase))
+	mux.HandleFunc("POST /admin/api/live/bot/phrases/{id}", h.requireAPI("live.bot.phrases.write", true, h.saveLiveBotPhrase))
 	mux.HandleFunc("GET /admin/api/live/gifts", h.requireAPI("live.read", false, h.listGifts))
 	mux.HandleFunc("POST /admin/api/live/gifts", h.requireAPI("live.write", true, h.saveGift))
 	mux.HandleFunc("POST /admin/api/live/gifts/{id}", h.requireAPI("live.write", true, h.saveGift))
@@ -536,6 +536,7 @@ func sessionToken(r *http.Request) string {
 func hasPermission(adminUser adminauth.Admin, permission string) bool {
 	for _, granted := range adminUser.Permissions {
 		if granted == permission ||
+			(permission == "live.bot.read" && (granted == "live.bot.settings.write" || granted == "live.bot.phrases.write")) ||
 			(permission == "live.rooms.read" && granted == "live.read") ||
 			(permission == "live.rooms.write" && granted == "live.write") {
 			return true
