@@ -185,8 +185,22 @@ func TestLiveAudiencePoolLifecycle(t *testing.T) {
 	if !reflect.DeepEqual(a, roster(host, "qa_first")) {
 		t.Fatal("refresh changed assignment")
 	}
-	if got, e := s.Enter(ctx, viewer, host, "qa_first"); e != nil || got["real_count"] != 1 {
-		t.Fatalf("real viewer join: %v", e)
+	// The player reads vip.type on entry to decide whether to start its ten-second trial.
+	exec("UPDATE users SET vip_level=18 WHERE id=?", host)
+	for _, tc := range []struct {
+		manual, earned int
+		want           string
+	}{
+		{0, 0, "0"}, {2, 0, "1"}, {0, 4, "1"}, {0, 0, "0"},
+	} {
+		exec("UPDATE users SET vip_level=?, recharge_vip_level=? WHERE id=?", tc.manual, tc.earned, viewer)
+		got, e := s.Enter(ctx, viewer, host, "qa_first")
+		if e != nil || got["real_count"] != 1 {
+			t.Fatalf("real viewer join: %v", e)
+		}
+		if !reflect.DeepEqual(got["vip"], map[string]string{"type": tc.want}) {
+			t.Fatalf("viewer VIP levels (%d,%d): got %v, want vip.type %s", tc.manual, tc.earned, got["vip"], tc.want)
+		}
 	}
 	if got, e := s.Hot(ctx, 1, 6); e != nil || len(got) != 2 {
 		t.Fatalf("hot rooms: %v", e)

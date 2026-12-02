@@ -175,6 +175,14 @@ func (s *Service) Enter(
 	if err != nil {
 		return nil, err
 	}
+	// vip.type is the legacy player's membership flag for the authenticated viewer.
+	var vipType int
+	err = s.db.QueryRowContext(ctx, `
+		SELECT GREATEST(vip_level,recharge_vip_level)>0 FROM users WHERE id=? AND status=1`,
+		userID).Scan(&vipType)
+	if err != nil {
+		return nil, err
+	}
 	conversationID, err := s.joinConversation(ctx, room, userID)
 	if err != nil {
 		return nil, err
@@ -190,7 +198,7 @@ func (s *Service) Enter(
 	data["source_page"] = room.ProviderPage
 	data["pull"] = room.ProviderPage
 	data["live_user"] = formatRoomUser(room)
-	data["vip"] = map[string]string{"type": "1"}
+	data["vip"] = map[string]string{"type": strconv.Itoa(vipType)}
 	data["im"] = map[string]any{
 		"transport": "native", "websocket": "/ws/im?live_room=" + url.QueryEscape(conversationID),
 		"conversation_id": conversationID,
