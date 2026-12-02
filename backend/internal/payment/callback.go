@@ -346,6 +346,12 @@ func decodeBEpusdtCallbackFields(
 	if err != nil || (status != 1 && status != 2 && status != 3 && status != 6) {
 		return callbackData{}, ErrUnsupportedStatus
 	}
+	// Before a chain transaction is known, BEpusdt uses the trade ID as its
+	// ref_hash. Keep the signed payload intact for audit, but never use that
+	// placeholder as a chain transaction binding or as evidence of payment.
+	if blockTransactionID == tradeID {
+		blockTransactionID = ""
+	}
 	if status == 2 {
 		if actualAmount == "" || paymentAddress == "" || blockTransactionID == "" {
 			return callbackData{}, ErrInvalidCallback

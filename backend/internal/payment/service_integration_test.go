@@ -275,6 +275,43 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 		t, ctx, db, fixture.otherUserID, progressOrder.OrderNo, 288, 2,
 	)
 
+	placeholderOrder, err := service.CreateRecharge(ctx, CreateRequest{
+		UserID: fixture.otherUserID, ProductID: fixture.productID,
+		ClientTraceID: "placeholder-" + fixture.suffix, ClientIP: "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callbackFields := map[string]any{
+		"trade_id": placeholderOrder.ProviderOrderNo, "order_id": placeholderOrder.OrderNo,
+		"amount": json.Number("28.88"), "actual_amount": "4.25", "token": placeholderOrder.PaymentAddress,
+		"block_transaction_id": placeholderOrder.ProviderOrderNo, "status": 1,
+	}
+	waiting := signedCallback(t, apiToken, callbackFields)
+	if _, err = service.HandleBEpusdtCallback(ctx, waiting); err != nil {
+		t.Fatal(err)
+	}
+	fetched, err := service.OrderStatus(ctx, fixture.otherUserID, placeholderOrder.OrderNo)
+	if err != nil || fetched.BlockTransactionID != "" || fetched.Status != OrderStatusPaying {
+		t.Fatalf("pending reference was bound as a chain transaction: %v", err)
+	}
+	callbackFields["status"] = 2
+	if _, err = service.HandleBEpusdtCallback(ctx, signedCallback(t, apiToken, callbackFields)); !errors.Is(err, ErrInvalidCallback) {
+		t.Fatalf("accepted placeholder as payment proof: %v", err)
+	}
+	callbackFields["block_transaction_id"] = "chain-" + placeholderOrder.OrderNo
+	settled := signedCallback(t, apiToken, callbackFields)
+	for _, body := range [][]byte{settled, waiting, settled} {
+		if _, err = service.HandleBEpusdtCallback(ctx, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertPaidOnceWithCallbackCount(t, ctx, db, fixture.otherUserID, placeholderOrder.OrderNo, 576, 2)
+	callbackFields["block_transaction_id"] = "different-chain-tx"
+	if _, err = service.HandleBEpusdtCallback(ctx, signedCallback(t, apiToken, callbackFields)); !errors.Is(err, ErrCallbackConflict) {
+		t.Fatalf("accepted conflicting chain transaction: %v", err)
+	}
+
 	blockNext.Store(true)
 	earlyResult := make(chan Order, 1)
 	earlyError := make(chan error, 1)
