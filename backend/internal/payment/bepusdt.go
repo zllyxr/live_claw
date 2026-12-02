@@ -37,6 +37,9 @@ func (c *bepusdtClient) createTransaction(
 		"redirect_url": request.RedirectURL,
 		"timeout":      request.TimeoutSeconds,
 	}
+	if request.ExactUSDTAmount {
+		fields["rate"] = "1"
+	}
 	responseBody, err := c.request(ctx, config, "/api/v1/order/create-transaction", fields, true)
 	if err != nil {
 		return providerOrder{}, err

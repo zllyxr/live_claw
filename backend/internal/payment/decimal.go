@@ -10,12 +10,14 @@ import (
 
 const maxDecimalDigits = 64
 
+const USDCentsPerCoin int64 = 10
+
 // CoinUSDMinor returns the exact USD cents for a whole-coin wallet operation.
 func CoinUSDMinor(coins int64) (int64, bool) {
-	if coins < 1 || coins > math.MaxInt64/100 {
+	if coins < 1 || coins > math.MaxInt64/USDCentsPerCoin {
 		return 0, false
 	}
-	return coins * 100, true
+	return coins * USDCentsPerCoin, true
 }
 
 // AmountMatchesMinor validates a provider decimal against an exact fixed-scale

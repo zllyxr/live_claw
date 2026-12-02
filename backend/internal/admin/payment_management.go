@@ -59,14 +59,15 @@ type paymentInfoProtocolResponse struct {
 }
 
 type bepusdtPaidOrderExpectation struct {
-	TradeID        string
-	OrderID        string
-	Fiat           string
-	TradeType      string
-	AmountMinor    int64
-	CurrencyScale  int
-	ActualAmount   string
-	PaymentAddress string
+	ExactUSDTAmount bool
+	TradeID         string
+	OrderID         string
+	Fiat            string
+	TradeType       string
+	AmountMinor     int64
+	CurrencyScale   int
+	ActualAmount    string
+	PaymentAddress  string
 }
 
 var (
@@ -667,6 +668,9 @@ func verifyBEpusdtPaidOrder(
 		strings.ToLower(strings.TrimSpace(protocol.Data.TradeType)) != expected.TradeType {
 		return errBEpusdtPaymentNotConfirmed
 	}
+	if expected.ExactUSDTAmount && !payment.AmountMatchesMinor(protocol.Data.ActualAmount, expected.AmountMinor, expected.CurrencyScale) {
+		return errBEpusdtPaymentNotConfirmed
+	}
 	if expected.ActualAmount != "" &&
 		strings.TrimSpace(protocol.Data.ActualAmount) != expected.ActualAmount {
 		return errBEpusdtPaymentNotConfirmed
@@ -1117,7 +1121,7 @@ func (request rechargeProductWriteRequest) validate() error {
 	}
 	price, valid := payment.CoinUSDMinor(request.CoinAmount)
 	if !valid || request.FiatCurrency != "USD" || request.CurrencyScale != 2 || request.AmountMinor != price || request.BonusCoin != 0 {
-		return errors.New("充值档位须按 1 星币 = 1.00 USD 定价，到账星币数等于支付美元数")
+		return errors.New("充值档位须按 1 USD 到账 10 星币定价")
 	}
 	if request.Status != 0 && request.Status != 1 {
 		return errors.New("状态只能为启用或停用")

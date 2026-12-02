@@ -567,7 +567,10 @@ async function charge() {
       confirmColor: "#ff5878"
     });
   } catch (error: any) {
-    if (error?.code === 409) void load();
+    if (error?.code === 409) {
+      clearPaymentCreateAttempt(uid, clientTraceId);
+      void load();
+    }
     uni.showToast({ title: error?.message || t("commerce.recharge.createOrderFailed"), icon: "none" });
   } finally {
     submitting.value = false;

@@ -2688,7 +2688,7 @@
     return openForm(editing ? "编辑充值商品" : "新增充值商品", [
       { name: "name", label: "商品名称", value: product?.name || "", wide: true },
       {
-        name: "coin_amount", label: "到账星币（每星币 1.00 USD）", type: "number",
+        name: "coin_amount", label: "到账星币（1 USD = 10 星币）", type: "number",
         value: product?.coin_amount || "", min: 1, step: 1, required: true
       },
       { name: "sort_order", label: "排序", type: "number", value: product?.sort_order ?? 0 },
@@ -2699,7 +2699,7 @@
     ], (values) => {
       const name = String(values.name || "").trim();
       const coinAmount = Number(values.coin_amount);
-      const amountMinor = coinAmount * 100;
+      const amountMinor = coinAmount * 10;
       const sortOrder = Number(values.sort_order);
       const status = Number(values.status);
       if (!name || [...name].length > 100) {

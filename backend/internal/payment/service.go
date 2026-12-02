@@ -166,6 +166,12 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 	if err != nil {
 		return Order{}, fmt.Errorf("generate recharge order: %w", err)
 	}
+	// Store the quote policy with the order. Old checkouts and callbacks
+	// continue to use the rate originally agreed with the customer.
+	fixedRate := ""
+	if channel.Config.Fiat == "USD" && strings.SplitN(channel.Config.TradeType, ".", 2)[0] == "usdt" {
+		fixedRate = "1"
+	}
 	configSnapshot, err := s.cipher.Encrypt(providerSnapshotScope(orderNo), channel.Config)
 	if err != nil {
 		return Order{}, ErrChannelNotReady
@@ -177,11 +183,11 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 			 provider_config_ciphertext,provider_config_key_version,
 			 product_name_snapshot,fiat_currency,currency_scale,amount_minor,
 			 coin_amount,bonus_coin,status,client_ip,provider_payload)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,JSON_OBJECT('client','uniapp'))`,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,JSON_OBJECT('client','uniapp','usdt_rate',?))`,
 		orderNo, request.UserID, product.ID, channel.ID, request.ClientTraceID,
 		configSnapshot, providerConfigSnapshotVersion, productNameSnapshot,
 		product.FiatCurrency, product.CurrencyScale, product.AmountMinor,
-		product.CoinAmount, product.BonusCoin, request.ClientIP,
+		product.CoinAmount, product.BonusCoin, request.ClientIP, fixedRate,
 	)
 	if err != nil {
 		if !isDuplicateKey(err) {
@@ -222,7 +228,7 @@ func (s *Service) createProviderOrder(ctx context.Context, order Order) (Order, 
 		return Order{}, ErrInvalidRequest
 	}
 	providerResult, err := s.client.createTransaction(ctx, config, providerCreateRequest{
-		OrderNo: order.OrderNo, Amount: amount, Fiat: order.FiatCurrency,
+		OrderNo: order.OrderNo, Amount: amount, Fiat: order.FiatCurrency, ExactUSDTAmount: order.exactUSDTAmount,
 		TradeType: config.TradeType, Name: order.productNameSnapshot,
 		NotifyURL: s.publicURL + "/api/v2/payments/bepusdt/notify",
 		RedirectURL: s.publicURL + "/h5/#/pages/wallet/detail?type=charge&order_no=" +
@@ -273,6 +279,26 @@ func (s *Service) createProviderOrder(ctx context.Context, order Order) (Order, 
 	}
 	if locked.PaymentAddress != "" && locked.PaymentAddress != providerResult.Address {
 		return Order{}, ErrCallbackConflict
+	}
+	// BEpusdt can add a small suffix to distinguish concurrent transfers to
+	// one address. Keep that checkout private and release its reservation.
+	if order.exactUSDTAmount && !AmountMatchesMinor(providerResult.ActualAmount, order.AmountMinor, order.CurrencyScale) {
+		if (locked.Status != OrderStatusCreated && locked.Status != OrderStatusPaying) || locked.BlockTransactionID != "" {
+			return Order{}, ErrCallbackConflict
+		}
+		if err = s.client.cancelTransaction(ctx, config, order.OrderNo, providerResult.TradeID); err != nil {
+			return Order{}, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE recharge_orders SET provider_order_no=?,status=?,closed_at=CURRENT_TIMESTAMP(3),
+                 failure_reason='同额收款地址占用，已取消备用报价',payment_url='' WHERE id=?`,
+			providerResult.TradeID, OrderStatusCancelled, locked.ID)
+		if err != nil {
+			return Order{}, err
+		}
+		if err = tx.Commit(); err != nil {
+			return Order{}, err
+		}
+		return Order{}, ErrExactQuoteUnavailable
 	}
 	targetStatus := locked.Status
 	if targetStatus == OrderStatusCreated {
@@ -481,6 +507,7 @@ const orderSelect = `
 	       recharge.channel_id,COALESCE(recharge.client_trace_id,''),
 	       recharge.provider_config_ciphertext,
 	       recharge.provider_config_key_version,recharge.product_name_snapshot,
+               COALESCE(recharge.provider_payload->>'$.usdt_rate','')='1',
 	       COALESCE(recharge.provider_order_no,''),
 	       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(
 	           recharge.provider_payload,'$.create.trade_type')),''),
@@ -508,7 +535,7 @@ func scanOrder(row rowScanner) (Order, bool, error) {
 		&result.ID, &result.OrderNo, &result.UserID, &result.ProductID,
 		&result.ChannelID, &result.ClientTraceID,
 		&result.providerConfigCiphertext, &result.providerConfigKeyVersion,
-		&result.productNameSnapshot, &result.ProviderOrderNo,
+		&result.productNameSnapshot, &result.exactUSDTAmount, &result.ProviderOrderNo,
 		&result.TradeType, &result.PaymentURL, &result.ActualAmount, &result.PaymentAddress,
 		&result.BlockTransactionID, &result.FiatCurrency, &result.CurrencyScale,
 		&result.AmountMinor, &result.CoinAmount, &result.BonusCoin, &result.Status,

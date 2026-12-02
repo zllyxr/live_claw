@@ -130,6 +130,7 @@ func (h *Handler) markRechargePaid(w http.ResponseWriter, r *http.Request) {
 	)
 	var providerOrderNo sql.NullString
 	var channelConfig []byte
+	var exactUSDTAmount bool
 	var userID, amountMinor, coinAmount, bonusCoin int64
 	var status, currencyScale int
 	err = tx.QueryRowContext(r.Context(), `
@@ -140,7 +141,8 @@ func (h *Handler) markRechargePaid(w http.ResponseWriter, r *http.Request) {
 		       recharge.currency_scale,recharge.amount_minor,
 		       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(
 		           recharge.provider_payload,'$.create.trade_type')),''),
-		       recharge.actual_amount,recharge.payment_address
+		       recharge.actual_amount,recharge.payment_address,
+               COALESCE(recharge.provider_payload->>'$.usdt_rate','')='1'
 		FROM recharge_orders recharge
 		LEFT JOIN payment_channels channel ON channel.id=recharge.channel_id
 		WHERE recharge.id=? FOR UPDATE`,
@@ -148,7 +150,7 @@ func (h *Handler) markRechargePaid(w http.ResponseWriter, r *http.Request) {
 	).Scan(
 		&orderNo, &userID, &coinAmount, &bonusCoin, &status,
 		&providerOrderNo, &provider, &channelKey, &channelConfig, &fiat,
-		&currencyScale, &amountMinor, &tradeType, &actualAmount, &paymentAddress,
+		&currencyScale, &amountMinor, &tradeType, &actualAmount, &paymentAddress, &exactUSDTAmount,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusNotFound, 404, "充值订单不存在")
@@ -197,7 +199,7 @@ func (h *Handler) markRechargePaid(w http.ResponseWriter, r *http.Request) {
 				TradeID: request.ProviderOrderNo, OrderID: orderNo,
 				Fiat: fiat, TradeType: strings.ToLower(strings.TrimSpace(tradeType)),
 				AmountMinor: amountMinor, CurrencyScale: currencyScale,
-				ActualAmount: actualAmount, PaymentAddress: paymentAddress,
+				ActualAmount: actualAmount, PaymentAddress: paymentAddress, ExactUSDTAmount: exactUSDTAmount,
 			},
 		)
 		switch {

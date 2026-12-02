@@ -156,7 +156,7 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	first := expect(<-results, 0)
 	second := expect(<-results, 0)
 	for _, receipt := range []response{first, second} {
-		if receipt.Info[0]["currency"] != "USD" || receipt.Info[0]["money"] != "10.00" {
+		if receipt.Info[0]["currency"] != "USD" || receipt.Info[0]["money"] != "1.00" {
 			t.Fatal("incorrect withdrawal receipt", receipt.Info[0])
 		}
 	}
@@ -166,10 +166,10 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	expect(order(next, "11", fixture), 409)
 	var payoutCurrency string
 	var payoutScale, payoutMinor int
-	if err := db.QueryRow("SELECT payout_currency,currency_scale,payout_amount_minor FROM withdraw_orders WHERE user_id=?", uid).Scan(&payoutCurrency, &payoutScale, &payoutMinor); err != nil || payoutCurrency != "USD" || payoutScale != 2 || payoutMinor != 1000 {
+	if err := db.QueryRow("SELECT payout_currency,currency_scale,payout_amount_minor FROM withdraw_orders WHERE user_id=?", uid).Scan(&payoutCurrency, &payoutScale, &payoutMinor); err != nil || payoutCurrency != "USD" || payoutScale != 2 || payoutMinor != 100 {
 		t.Fatalf("10-coin withdrawal: %s, scale %d, minor %d, err %v", payoutCurrency, payoutScale, payoutMinor, err)
 	}
-	expect(order(next, "92233720368547759", "qa-overflow"), 400)
+	expect(order(next, "922337203685477581", "qa-overflow"), 400)
 	var available, frozen, orders, holds, entries int
 	if err := db.QueryRow(`SELECT available,frozen,(SELECT COUNT(*) FROM withdraw_orders WHERE user_id=?),
  (SELECT COUNT(*) FROM wallet_holds WHERE user_id=?),(SELECT COUNT(*) FROM wallet_ledger_entries WHERE user_id=?)

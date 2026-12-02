@@ -225,6 +225,8 @@ func (s *Server) writeCompatPaymentError(
 	err error,
 ) {
 	switch {
+	case errors.Is(err, payment.ErrExactQuoteUnavailable):
+		writeCompat(w, 409, "该金额的收款地址正在处理其他订单，请稍后重试或选择其他档位", nil)
 	case errors.Is(err, payment.ErrPriceChanged):
 		writeCompat(w, 409, "充值档位价格已更新，请刷新后确认金额", nil)
 	case errors.Is(err, payment.ErrInvalidRequest):
@@ -362,8 +364,8 @@ func (s *Server) compatGetProfit(w http.ResponseWriter, r *http.Request) {
 		"total": strconv.FormatInt(available, 10), "votes": strconv.FormatInt(available, 10),
 		"frozen": strconv.FormatInt(frozen, 10), "income": strconv.FormatInt(income, 10),
 		"expense": strconv.FormatInt(expense, 10), "has_withdraw_pin": hasPIN,
-		"payout_currency": "USD", "payout_usd_per_coin": 1,
-		"tips": "1 星币可提现 1.00 USD。提交后由后台审核，审核期间冻结相应星币。",
+		"payout_currency": "USD", "payout_usd_per_coin": float64(payment.USDCentsPerCoin) / 100, "payout_cents_per_coin": payment.USDCentsPerCoin,
+		"tips": "10 星币可提现 1.00 USD。提交后由后台审核，审核期间冻结相应星币。",
 	})
 }
 

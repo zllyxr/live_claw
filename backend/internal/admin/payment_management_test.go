@@ -253,16 +253,16 @@ func TestAdminPaymentTimeoutAndFiatScaleBoundaries(t *testing.T) {
 
 	product := rechargeProductWriteRequest{
 		Name: "100 星币", FiatCurrency: "USD", CurrencyScale: 2,
-		AmountMinor: 10000, CoinAmount: 100, Status: 1,
+		AmountMinor: 1000, CoinAmount: 100, Status: 1,
 	}
 	if err := product.validate(); err != nil {
 		t.Fatalf("USD product scale 2 rejected: %v", err)
 	}
 	product.AmountMinor = 100
 	if err := product.validate(); err == nil {
-		t.Fatal("accepted a 100-fold underpriced USD tier")
+		t.Fatal("accepted a incorrectly underpriced USD tier")
 	}
-	product.AmountMinor = 10000
+	product.AmountMinor = 1000
 	product.FiatCurrency = "CNY"
 	if err := product.validate(); err == nil {
 		t.Fatal("accepted a new CNY tier")

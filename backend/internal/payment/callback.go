@@ -76,6 +76,9 @@ func (s *Service) HandleBEpusdtCallback(
 	if err != nil {
 		return CallbackResult{}, err
 	}
+	if order.exactUSDTAmount && callback.Status == 2 && !AmountMatchesMinor(callback.ActualAmount, order.AmountMinor, order.CurrencyScale) {
+		return CallbackResult{}, ErrCallbackConflict
+	}
 	if order.ProviderOrderNo != "" && order.ProviderOrderNo != callback.TradeID {
 		return CallbackResult{}, ErrCallbackConflict
 	}

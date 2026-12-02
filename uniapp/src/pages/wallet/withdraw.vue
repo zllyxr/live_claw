@@ -52,8 +52,8 @@
     <view class="cash-card card">
       <text class="cash-title">{{ t("commerce.withdraw.amount") }}</text>
       <input v-model.trim="amount" class="amount-input" type="number" :placeholder="t('commerce.withdraw.amountPlaceholder')" />
-      <text v-if="profit?.payout_currency === 'USD' && profit?.payout_usd_per_coin === 1 && /^[1-9][0-9]*$/.test(amount)">
-        {{ t("commerce.walletDetail.receivedAmount") }} USD {{ amount }}.00
+      <text v-if="payoutPreview">
+        {{ t("commerce.walletDetail.receivedAmount") }} USD {{ payoutPreview }}
       </text>
       <WithdrawalPinInput v-model="withdrawPin" :disabled="!hasPin || submitting" :label="t('commerce.withdraw.enterPin')" />
       <button v-if="profit?.has_withdraw_pin === false" class="setup-link" @tap="openPinSettings">
@@ -87,6 +87,13 @@ const showAccountForm = ref(false);
 const savingAccount = ref(false);
 const submitting = ref(false);
 const amount = ref("");
+const payoutPreview = computed(() => {
+  if (profit.value?.payout_currency !== "USD" || !/^[1-9][0-9]*$/.test(amount.value)) return "";
+  if (profit.value.payout_cents_per_coin === 10) {
+    return (amount.value.slice(0, -1) || "0") + "." + amount.value.slice(-1) + "0";
+  }
+  return profit.value.payout_usd_per_coin === 1 ? amount.value + ".00" : "";
+});
 const accountTypeIndex = ref(0);
 const accountNo = ref("");
 const accountName = ref("");
