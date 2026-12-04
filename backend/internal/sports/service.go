@@ -92,6 +92,7 @@ type betOption struct {
 	ID           int64
 	MarketID     int64
 	MarketCode   string
+	OptionCode   string
 	Phase        string
 	Name         string
 	OddsScaled   int64
@@ -426,7 +427,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 		var option betOption
 		var optionStatus int
 		err = tx.QueryRowContext(ctx, `
-			SELECT opt.id,market.id,market.market_code,market.phase,opt.name,
+			SELECT opt.id,market.id,market.market_code,opt.option_code,market.phase,opt.name,
 			       opt.odds_scaled,opt.quote_version,opt.status
 			FROM sports_market_options opt
 			JOIN sports_markets market ON market.id=opt.market_id AND market.status=1
@@ -434,7 +435,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 			  AND (market.phase<>'live' OR opt.odds_scaled>1000000)`,
 			optionID, match.ID,
 		).Scan(
-			&option.ID, &option.MarketID, &option.MarketCode, &option.Phase, &option.Name,
+			&option.ID, &option.MarketID, &option.MarketCode, &option.OptionCode, &option.Phase, &option.Name,
 			&option.OddsScaled, &option.QuoteVersion, &optionStatus,
 		)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && option.Phase != wantPhase {
@@ -442,6 +443,9 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 		}
 		if err != nil {
 			return nil, err
+		}
+		if live && !InplayOutcomePossible(option.MarketCode, option.OptionCode, match.HomeScore, match.AwayScore) {
+			optionStatus = 2
 		}
 		if optionStatus != 1 {
 			if !live {
@@ -604,6 +608,9 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 		if live {
 			latest := option
 			latest.OddsScaled, latest.QuoteVersion = currentOdds, currentVersion
+			if !InplayOutcomePossible(option.MarketCode, option.OptionCode, current.HomeScore, current.AwayScore) {
+				optionStatus = 2
+			}
 			if optionStatus != 1 {
 				suspended = true
 				changed = append(changed, quoteSnapshot(latest, optionStatus))
@@ -947,6 +954,29 @@ func (s *Service) liveView(match matchRecord) bool {
 	return s.inplay.Display && match.Status != "NS"
 }
 
+// InplayOutcomePossible rejects resolved selections even if the score feed
+// advances between the latest price snapshot and order confirmation.
+func InplayOutcomePossible(market, option string, home, away int) bool {
+	switch market {
+	case "LIVE_BOTH_TEAMS_SCORE":
+		return home == 0 || away == 0
+	case "LIVE_CORRECT_SCORE":
+		score, ok := strings.CutPrefix(option, "CS_")
+		if !ok {
+			return false
+		}
+		h, a, ok := strings.Cut(score, "_")
+		if !ok {
+			return false
+		}
+		wantHome, homeErr := strconv.Atoi(h)
+		wantAway, awayErr := strconv.Atoi(a)
+		return homeErr == nil && awayErr == nil && wantHome >= home && wantAway >= away
+	default:
+		return true
+	}
+}
+
 type marketAvailability struct {
 	count           int
 	hasActiveOption bool
@@ -991,6 +1021,9 @@ func (s *Service) markets(
 		}
 		if phase == "prematch" && optionStatus != 1 {
 			continue
+		}
+		if phase == "live" && !InplayOutcomePossible(marketCode, optionCode, match.HomeScore, match.AwayScore) {
+			optionStatus = 2
 		}
 		availability.hasActiveOption = availability.hasActiveOption || optionStatus == 1
 		index, exists := indexes[marketID]
@@ -1094,6 +1127,9 @@ func (s *Service) marketPreviews(
 		}
 		if phase != wantPhase || (phase == "prematch" && optionStatus != 1) {
 			continue
+		}
+		if phase == "live" && !InplayOutcomePossible(marketCode, optionCode, match.HomeScore, match.AwayScore) {
+			optionStatus = 2
 		}
 		summary := availability[matchID]
 		summary.hasActiveOption = summary.hasActiveOption || optionStatus == 1

@@ -43,6 +43,7 @@
         <text class="section-title">{{ t("commerce.sportsDetail.markets") }}</text>
         <text v-if="markets.length" class="section-count">{{ t("commerce.common.itemCount").replace("{count}", String(markets.length)) }}</text>
       </view>
+      <text v-if="isLive && markets.length" class="settlement-period">{{ t("commerce.sportsDetail.settlementPeriod") }}</text>
       <view v-if="markets.length" class="market-list">
         <view v-for="market in markets" :key="marketKey(market)" class="market-card">
           <button class="market-heading" :aria-expanded="!collapsed.has(marketKey(market))" @tap="toggleMarket(market)">
@@ -536,6 +537,7 @@ onUnload(() => {
 
 .section-head { margin: 24px 2px 10px; }
 .section-title { font-size: 20px; line-height: 1.2; letter-spacing: -.025em; font-weight: 750; }
+.settlement-period { display: block; margin: 0 2px 12px; font-size: 12px; color: var(--muted-sports); }
 .section-count { font-size: 12px; color: var(--muted-sports); }
 .market-list { display: grid; gap: 10px; }
 .market-card { min-width: 0; padding: 0 12px; border: 1px solid #dae3df; border-radius: 13px; background: #fff; }

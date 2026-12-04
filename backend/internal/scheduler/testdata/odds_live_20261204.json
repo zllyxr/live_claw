@@ -512,6 +512,107 @@
        "suspended": false
       }
      ]
+    },
+    {
+     "id": 23,
+     "name": "Final Score",
+     "values": [
+      {
+       "value": "2-1",
+       "odd": "10",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "3-2",
+       "odd": "41",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "0-0",
+       "odd": "6",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "1-1",
+       "odd": "6",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 72,
+     "name": "Double Chance",
+     "values": [
+      {
+       "value": "Home or Draw",
+       "odd": "1.285",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Away or Draw",
+       "odd": "1.571",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Home or Away",
+       "odd": "1.363",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 68,
+     "name": "Goals Odd/Even",
+     "values": [
+      {
+       "value": "Odd",
+       "odd": "1.909",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Even",
+       "odd": "1.8",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 69,
+     "name": "Both Teams to Score",
+     "values": [
+      {
+       "value": "Yes",
+       "odd": "2.1",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "No",
+       "odd": "1.666",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
     }
    ]
   }

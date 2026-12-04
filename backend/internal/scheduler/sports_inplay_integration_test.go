@@ -77,14 +77,15 @@ func (f *fakeInplayUpstream) ServeHTTP(w http.ResponseWriter, request *http.Requ
 }
 
 type liveQuote struct {
-	period                     string
-	elapsed, home, away        int
-	homeOdd, drawOdd, awayOdd  string
-	overOdd, underOdd          string
-	homeSuspended, blocked     bool
-	update                     time.Time
-	fixtureID                  int64
-	withoutTotal, withoutOther bool
+	period                    string
+	elapsed, home, away       int
+	homeOdd, drawOdd, awayOdd string
+	overOdd, underOdd         string
+	homeSuspended, blocked    bool
+	update                    time.Time
+	fixtureID                 int64
+	withoutTotal              bool
+	additional                []apiFootballLiveBet
 }
 
 func (q liveQuote) payload() map[string]any {
@@ -108,6 +109,9 @@ func (q liveQuote) payload() map[string]any {
 			},
 		})
 	}
+	for _, market := range q.additional {
+		odds = append(odds, market)
+	}
 	return map[string]any{
 		"fixture": map[string]any{"id": q.fixtureID, "status": map[string]any{"long": long, "elapsed": q.elapsed}},
 		"league":  map[string]any{"id": 1, "season": 2026},
@@ -121,6 +125,11 @@ func (q liveQuote) payload() map[string]any {
 }
 
 func TestSportsInplayEndToEndIntegration(t *testing.T) {
+	t.Run("regular_time_settlement", func(t *testing.T) { testInplayLifecycle(t, false) })
+	t.Run("abandoned_match_refund", func(t *testing.T) { testInplayLifecycle(t, true) })
+}
+
+func testInplayLifecycle(t *testing.T, abandoned bool) {
 	rootDB, ctx := sportsSyncTestDB(t)
 	schedulerDB := runtimeTestDB(t, ctx, "CLAW_TEST_SCHEDULER_MYSQL_DSN", rootDB)
 	apiDB := runtimeTestDB(t, ctx, "CLAW_TEST_API_MYSQL_DSN", rootDB)
@@ -463,6 +472,61 @@ func TestSportsInplayEndToEndIntegration(t *testing.T) {
 		t.Fatalf("stale feed must return 1014, got %v", err)
 	}
 
+	// Replay the new markets, open one order per outcome, and grade the
+	// original orders after their prices have been removed from the feed.
+	expanded := reopened
+	expanded.update = t2.Add(18 * time.Second)
+	for _, market := range loadLiveOddsSample(t)[1653365].Odds {
+		switch market.ID {
+		case inplayBetCorrectScore, inplayBetDoubleChance, inplayBetOddEven, inplayBetBothTeamsScore:
+			expanded.additional = append(expanded.additional, market)
+		}
+	}
+	applySnapshot(expanded)
+	bundle, err = service.MatchMarkets(ctx, publicID, userID)
+	if err != nil || len(bundle["markets"].([]map[string]any)) != 6 {
+		t.Fatalf("expanded markets: %v %v", bundle, err)
+	}
+	orders := map[any]int{order["id"]: 2, drawOrder["id"]: 1}
+	var extraStake, extraPayout int64
+	for _, check := range []struct {
+		market, code string
+		win          bool
+	}{
+		{"LIVE_CORRECT_SCORE", "CS_1_1", true}, {"LIVE_CORRECT_SCORE", "CS_2_1", false},
+		{"LIVE_DOUBLE_CHANCE", "HOME_OR_DRAW", true}, {"LIVE_DOUBLE_CHANCE", "DRAW_OR_AWAY", true}, {"LIVE_DOUBLE_CHANCE", "HOME_OR_AWAY", false},
+		{"LIVE_BOTH_TEAMS_SCORE", "YES", true}, {"LIVE_BOTH_TEAMS_SCORE", "NO", false},
+		{"LIVE_ODD_EVEN", "EVEN", true}, {"LIVE_ODD_EVEN", "ODD", false},
+	} {
+		quote := option(check.market, check.code)
+		trace := check.code + "-" + suffix
+		result, placeErr := bet(trace, quote.id, strconv.FormatInt(quote.version, 10), 100)
+		if placeErr != nil {
+			t.Fatalf("place %s: %v", check.code, placeErr)
+		}
+		retry, retryErr := bet(trace, quote.id, strconv.FormatInt(quote.version, 10), 100)
+		if retryErr != nil || retry["id"] != result["id"] {
+			t.Fatalf("retry %s: %v", check.code, retryErr)
+		}
+		orders[result["id"]] = 2
+		extraStake += 100
+		if check.win {
+			orders[result["id"]] = 1
+			extraPayout += 100 * quote.odds / 1000000
+		}
+	}
+	if got := available(); got != startingBalance-1500-extraStake {
+		t.Fatalf("expanded market holds: %d", got)
+	}
+	// Score may advance in the fixture feed before the next odds update.
+	if _, err = rootDB.ExecContext(ctx, "UPDATE sports_matches SET home_score=1,away_score=1 WHERE id=?", matchID); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []optionRow{option("LIVE_CORRECT_SCORE", "CS_0_0"), option("LIVE_BOTH_TEAMS_SCORE", "YES")} {
+		if _, err = bet("decided-"+suffix, q.id, strconv.FormatInt(q.version, 10), 100); errorCode(err) != 1014 {
+			t.Fatalf("decided market: %v", err)
+		}
+	}
 	// 10. A withdrawn line closes immediately; a fixture missing from a complete
 	//     snapshot closes all of its live markets.
 	noTotal := reopened
@@ -476,6 +540,48 @@ func TestSportsInplayEndToEndIntegration(t *testing.T) {
 		t.Fatal("absent fixture kept live quotes")
 	}
 
+	if abandoned {
+		fixture := testUpstreamFixture(fixtureID, "ABD", 1, 1, kickoff)
+		if _, err = runner.storeSportsFixture(ctx, fixture, false); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if err = runner.settleSportsMatch(ctx, matchID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var refunded int
+		if err = rootDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sports_bet_orders WHERE match_id=? AND status=3 AND total_payout=total_bet`, matchID).Scan(&refunded); err != nil || refunded != len(orders) || available() != startingBalance {
+			t.Fatalf("refund orders=%d want=%d balance=%d err=%v", refunded, len(orders), available(), err)
+		}
+		return
+	}
+	// Verify other final scores against these same withdrawn markets without
+	// persisting the results before the real fixture follow-up below.
+	for _, scenario := range []struct {
+		home, away int
+		winners    string
+	}{
+		{0, 0, "CS_0_0,DRAW_OR_AWAY,EVEN,HOME_OR_DRAW,NO"},
+		{0, 3, "DRAW_OR_AWAY,HOME_OR_AWAY,NO,ODD"},
+		{2, 1, "CS_2_1,HOME_OR_AWAY,HOME_OR_DRAW,ODD,YES"},
+	} {
+		t.Run(fmt.Sprintf("score_%d_%d", scenario.home, scenario.away), func(t *testing.T) {
+			tx, err := schedulerDB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err = finalizeSportsMarketResults(ctx, tx, matchID, scenario.home, scenario.away); err != nil {
+				t.Fatal(err)
+			}
+			var winners string
+			err = tx.QueryRowContext(ctx, `SELECT GROUP_CONCAT(o.option_code ORDER BY o.option_code SEPARATOR ',') FROM sports_market_options o JOIN sports_markets m ON m.id=o.market_id WHERE m.match_id=? AND m.market_code IN ('LIVE_CORRECT_SCORE','LIVE_DOUBLE_CHANCE','LIVE_BOTH_TEAMS_SCORE','LIVE_ODD_EVEN') AND o.result=1`, matchID).Scan(&winners)
+			if err != nil || winners != scenario.winners {
+				t.Fatalf("winning options %q want %q (%v)", winners, scenario.winners, err)
+			}
+		})
+	}
 	// 11. Extra time is never open even with prices.
 	extra := reopened
 	extra.update, extra.period, extra.elapsed = t2.Add(30*time.Second), "ET", 95
@@ -506,7 +612,7 @@ func TestSportsInplayEndToEndIntegration(t *testing.T) {
 	if err = runner.settleSportsMatches(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if available() != startingBalance-1500 {
+	if available() != startingBalance-1500-extraStake {
 		t.Fatal("pending-review match was settled")
 	}
 	finished.Score.Fulltime.Home, finished.Score.Fulltime.Away = &one, &one
@@ -546,11 +652,11 @@ func TestSportsInplayEndToEndIntegration(t *testing.T) {
 		}
 	}
 	// Home 1000 lost; draw 500 at 3.2 pays 1600. Settling twice pays once.
-	want := int64(startingBalance - 1500 + 1600)
+	want := int64(startingBalance-1500+1600) - extraStake + extraPayout
 	if got := available(); got != want {
 		t.Fatalf("balance after settlement = %d, want %d", got, want)
 	}
-	for id, wantStatus := range map[any]int{order["id"]: 2, drawOrder["id"]: 1} {
+	for id, wantStatus := range orders {
 		var orderStatus int
 		if err = rootDB.QueryRowContext(ctx, `SELECT status FROM sports_bet_orders WHERE id=?`, id).Scan(&orderStatus); err != nil || orderStatus != wantStatus {
 			t.Fatalf("order %v status=%d want %d %v", id, orderStatus, wantStatus, err)

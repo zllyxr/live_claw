@@ -8,7 +8,7 @@ import (
 )
 
 // The sample is a trimmed /odds/live response captured on 2026-12-04 (bets
-// 59 and 36 only). It replays real field shapes offline.
+// for the supported regular-time markets). It replays real field shapes offline.
 func loadLiveOddsSample(t *testing.T) map[int64]apiFootballLiveOdds {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/odds_live_20261204.json")
@@ -136,3 +136,68 @@ func TestRegularTimeScore(t *testing.T) {
 }
 
 var testKickoff = time.Date(2026, 12, 4, 16, 30, 0, 0, time.UTC)
+
+func TestAdditionalInplayMarketsFromRecordedQuotes(t *testing.T) {
+	item := loadLiveOddsSample(t)[1653365]
+	markets := normalizedInplayMarkets(item)
+	for _, check := range []struct {
+		market, option string
+		odds           int64
+	}{
+		{"LIVE_CORRECT_SCORE", "CS_1_1", 6000000},
+		{"LIVE_DOUBLE_CHANCE", "DRAW_OR_AWAY", 1571000},
+		{"LIVE_BOTH_TEAMS_SCORE", "YES", 2100000},
+		{"LIVE_ODD_EVEN", "EVEN", 1800000},
+	} {
+		market := marketByCode(markets, check.market)
+		if market == nil {
+			t.Fatalf("missing %s", check.market)
+		}
+		found := false
+		for _, opt := range market.Options {
+			if opt.Code == check.option && opt.OddsScaled == check.odds && !opt.Suspended {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing recorded quote for %s", check.market, check.option)
+		}
+	}
+	// Exclude outcomes already decided and suspend a main selection even
+	// when another duplicate has a valid-looking price.
+	one := 1
+	item.Teams.Home.Goals, item.Teams.Away.Goals = &one, &one
+	main := true
+	item.Odds = append(item.Odds, apiFootballLiveBet{ID: 55, Values: []apiFootballLiveOddValue{{Value: "4-4", Odd: "4"}}})
+	for i := range item.Odds {
+		if item.Odds[i].ID != inplayBetCorrectScore {
+			continue
+		}
+		item.Odds[i].Values = append(item.Odds[i].Values,
+			apiFootballLiveOddValue{Value: "1-1", Odd: "9", Main: &main, Suspended: true},
+			apiFootballLiveOddValue{Value: "2-1", Odd: "13"},
+			apiFootballLiveOddValue{Value: "any other home win", Odd: "3"},
+			apiFootballLiveOddValue{Value: "1--5", Odd: "3"},
+			apiFootballLiveOddValue{Value: "4-2", Odd: "3", Handicap: "1"},
+		)
+	}
+	markets = normalizedInplayMarkets(item)
+	score := marketByCode(markets, "LIVE_CORRECT_SCORE")
+	if score == nil || len(score.Options) != 2 || marketByCode(markets, "LIVE_BOTH_TEAMS_SCORE") != nil {
+		t.Fatalf("unexpected ongoing markets: %+v", markets)
+	}
+	for _, opt := range score.Options {
+		if opt.Code == "CS_1_1" && opt.Suspended && opt.OddsScaled == 9000000 {
+			continue
+		}
+		if opt.Code == "CS_3_2" && !opt.Suspended {
+			continue
+		}
+		t.Fatalf("unexpected score price: %+v", opt)
+	}
+	item.Teams.Home.Goals = nil
+	markets = normalizedInplayMarkets(item)
+	if marketByCode(markets, "LIVE_CORRECT_SCORE") != nil || marketByCode(markets, "LIVE_BOTH_TEAMS_SCORE") != nil {
+		t.Fatal("missing score opened score-dependent markets")
+	}
+}

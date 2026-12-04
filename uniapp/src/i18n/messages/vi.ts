@@ -1387,7 +1387,8 @@ const messages = {
       "displayOnly": "Chỉ hiển thị trực tiếp",
       "liveClosed": "Đã đóng cược trực tiếp",
       "noLiveMarkets": "Không có thị trường trực tiếp",
-      "noLiveMarketsDescription": "Kết quả 90 phút và tài/xỉu 2.5 sẽ hiển thị khi có tỷ lệ."
+      "settlementPeriod": "Tính theo kết quả 90 phút và thời gian bù giờ, không tính hiệp phụ và loạt luân lưu.",
+      "noLiveMarketsDescription": "Các kèo trực tiếp sẽ xuất hiện tại đây khi có tỷ lệ mới."
     },
     "sportsRecord": {
       "title": "Kỷ lục cá cược thể thao",

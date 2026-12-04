@@ -450,39 +450,30 @@ func finalizeSportsMarketResults(
 	} else if awayScore > homeScore {
 		matchWinner = "AWAY_WIN"
 	}
-	if err := updateSportsMarketWinners(
-		ctx, tx, matchID, "MATCH_RESULT", []string{matchWinner},
-	); err != nil {
-		return err
-	}
 	doubleChance := []string{"HOME_OR_DRAW", "DRAW_OR_AWAY"}
 	if homeScore > awayScore {
 		doubleChance = []string{"HOME_OR_DRAW", "HOME_OR_AWAY"}
 	} else if awayScore > homeScore {
 		doubleChance = []string{"HOME_OR_AWAY", "DRAW_OR_AWAY"}
 	}
-	if err := updateSportsMarketWinners(
-		ctx, tx, matchID, "DOUBLE_CHANCE", doubleChance,
-	); err != nil {
-		return err
-	}
 	bothTeamsScore := "NO"
 	if homeScore > 0 && awayScore > 0 {
 		bothTeamsScore = "YES"
-	}
-	if err := updateSportsMarketWinners(
-		ctx, tx, matchID, "BOTH_TEAMS_SCORE", []string{bothTeamsScore},
-	); err != nil {
-		return err
 	}
 	oddEven := "EVEN"
 	if (homeScore+awayScore)%2 == 1 {
 		oddEven = "ODD"
 	}
-	if err := updateSportsMarketWinners(
-		ctx, tx, matchID, "ODD_EVEN", []string{oddEven},
-	); err != nil {
-		return err
+	for _, result := range []struct {
+		code    string
+		winners []string
+	}{
+		{"MATCH_RESULT", []string{matchWinner}}, {"DOUBLE_CHANCE", doubleChance},
+		{"BOTH_TEAMS_SCORE", []string{bothTeamsScore}}, {"ODD_EVEN", []string{oddEven}},
+	} {
+		if err := updateSportsMarketWinners(ctx, tx, matchID, result.winners, result.code, "LIVE_"+result.code); err != nil {
+			return err
+		}
 	}
 	totalCodes, err := sportsMarketOptionCodes(ctx, tx, matchID, "TOTAL_GOALS")
 	if err != nil {
@@ -495,12 +486,7 @@ func finalizeSportsMarketResults(
 		}
 	}
 	if err = updateSportsMarketWinners(
-		ctx, tx, matchID, "TOTAL_GOALS", totalWinners,
-	); err != nil {
-		return err
-	}
-	if err = updateSportsMarketWinners(
-		ctx, tx, matchID, "LIVE_MATCH_RESULT", []string{matchWinner},
+		ctx, tx, matchID, totalWinners, "TOTAL_GOALS",
 	); err != nil {
 		return err
 	}
@@ -509,11 +495,16 @@ func finalizeSportsMarketResults(
 		liveTotal = "OVER_2_5"
 	}
 	if err = updateSportsMarketWinners(
-		ctx, tx, matchID, "LIVE_TOTAL_GOALS", []string{liveTotal},
+		ctx, tx, matchID, []string{liveTotal}, "LIVE_TOTAL_GOALS",
 	); err != nil {
 		return err
 	}
 	exactCode := fmt.Sprintf("CS_%d_%d", homeScore, awayScore)
+	// Live exact-score prices only represent named scores. Even withdrawn
+	// selections must be graded on their original contract.
+	if err = updateSportsMarketWinners(ctx, tx, matchID, []string{exactCode}, "LIVE_CORRECT_SCORE"); err != nil {
+		return err
+	}
 	var hasExact int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*)
@@ -530,7 +521,7 @@ func finalizeSportsMarketResults(
 		winnerCode = "OTHER"
 	}
 	return updateSportsMarketWinners(
-		ctx, tx, matchID, "CORRECT_SCORE", []string{winnerCode},
+		ctx, tx, matchID, []string{winnerCode}, "CORRECT_SCORE",
 	)
 }
 
@@ -566,8 +557,8 @@ func updateSportsMarketWinners(
 	ctx context.Context,
 	tx *sql.Tx,
 	matchID int64,
-	marketCode string,
 	winners []string,
+	marketCodes ...string,
 ) error {
 	if len(winners) == 0 {
 		return nil
@@ -577,13 +568,17 @@ func updateSportsMarketWinners(
 	for _, winner := range winners {
 		args = append(args, winner)
 	}
-	args = append(args, matchID, marketCode)
+	args = append(args, matchID)
+	for _, code := range marketCodes {
+		args = append(args, code)
+	}
+	markets := strings.TrimRight(strings.Repeat("?,", len(marketCodes)), ",")
 	_, err := tx.ExecContext(ctx, `
 		UPDATE sports_market_options option_item
 		JOIN sports_markets market ON market.id=option_item.market_id
 		SET option_item.result=IF(option_item.option_code IN (`+placeholders+`),1,2),
 		    option_item.source_updated_at=CURRENT_TIMESTAMP(3)
-		WHERE market.match_id=? AND market.market_code=?`,
+		WHERE market.match_id=? AND market.market_code IN (`+markets+`)`,
 		args...,
 	)
 	return err
@@ -1174,11 +1169,11 @@ func normalizedBothTeamsScore(value string) (string, string) {
 
 func normalizedDoubleChance(value string) (string, string) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "home/draw", "1/x":
+	case "home/draw", "1/x", "home or draw", "draw or home":
 		return "HOME_OR_DRAW", "主胜或平"
-	case "home/away", "1/2":
+	case "home/away", "1/2", "home or away", "away or home":
 		return "HOME_OR_AWAY", "主胜或客胜"
-	case "draw/away", "x/2":
+	case "draw/away", "x/2", "away or draw", "draw or away":
 		return "DRAW_OR_AWAY", "平或客胜"
 	default:
 		return "", ""

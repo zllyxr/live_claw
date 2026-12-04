@@ -7,32 +7,36 @@ import (
 	"fmt"
 	"math/big"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zllyxr/live_claw/backend/internal/sports"
 )
 
 // In-play quotes come from API-Football /odds/live. One request returns every
 // fixture in play, so the request rate is independent of how many fixtures or
-// viewers the platform has. Only fixtures already in the catalog are stored,
-// and only two regular-time markets are mapped:
-//
-//   - bet 59 "Fulltime Result": 90-minute 1X2 including stoppage time.
-//   - bet 36 "Over/Under Line" at exactly 2.5: total match goals including
-//     goals already scored. Quarter and whole lines are Asian lines with
-//     split/push settlement and are not mapped.
+// viewers the platform has. Only fixtures already in the catalog are stored.
+// The six supported markets cover regular time including stoppage time.
+// The totals market uses 2.5 only. Whole and quarter lines require push
+// or split settlement and are not treated as half-goal lines.
 //
 // A failed or partial request never changes stored quotes; the API closes
 // quotes that have not been confirmed by a complete snapshot within its
 // freshness threshold.
 
 const (
-	inplayMatchResultCode = "LIVE_MATCH_RESULT"
-	inplayTotalGoalsCode  = "LIVE_TOTAL_GOALS"
-	inplayBetFulltime     = 59
-	inplayBetOverUnder    = 36
-	inplayMaxBackoff      = 5 * time.Minute
-	inplayLogInterval     = 10 * time.Minute
+	inplayMatchResultCode   = "LIVE_MATCH_RESULT"
+	inplayTotalGoalsCode    = "LIVE_TOTAL_GOALS"
+	inplayBetFulltime       = 59
+	inplayBetOverUnder      = 36
+	inplayBetCorrectScore   = 23
+	inplayBetOddEven        = 68
+	inplayBetBothTeamsScore = 69
+	inplayBetDoubleChance   = 72
+	inplayMaxBackoff        = 5 * time.Minute
+	inplayLogInterval       = 10 * time.Minute
 )
 
 type sportsInplayState struct {
@@ -72,12 +76,14 @@ type apiFootballLiveOdds struct {
 		Blocked  bool `json:"blocked"`
 		Finished bool `json:"finished"`
 	} `json:"status"`
-	Update string `json:"update"`
-	Odds   []struct {
-		ID     int64                     `json:"id"`
-		Name   string                    `json:"name"`
-		Values []apiFootballLiveOddValue `json:"values"`
-	} `json:"odds"`
+	Update string               `json:"update"`
+	Odds   []apiFootballLiveBet `json:"odds"`
+}
+
+type apiFootballLiveBet struct {
+	ID     int64                     `json:"id"`
+	Name   string                    `json:"name"`
+	Values []apiFootballLiveOddValue `json:"values"`
 }
 
 type apiFootballLiveOddValue struct {
@@ -486,31 +492,112 @@ func inplayPeriod(long string) string {
 }
 
 func normalizedInplayMarkets(item apiFootballLiveOdds) []inplayMarket {
-	markets := make([]inplayMarket, 0, 2)
-	var result, total *inplayMarket
+	// Each ID refers to the in-play dictionary. Reject duplicate market
+	// entries rather than treating a partial definition as an authoritative one.
+	values := make(map[int64][]apiFootballLiveOddValue, len(item.Odds))
 	for _, bet := range item.Odds {
-		switch bet.ID {
-		case inplayBetFulltime:
-			if market, ok := normalizedInplayMatchResult(bet.Values); ok {
-				result = &market
-			} else {
-				result = nil
-			}
-		case inplayBetOverUnder:
-			if market, ok := normalizedInplayTotal(bet.Values); ok {
-				total = &market
-			} else {
-				total = nil
-			}
+		if _, duplicate := values[bet.ID]; duplicate {
+			values[bet.ID] = nil
+		} else {
+			values[bet.ID] = bet.Values
 		}
 	}
-	if result != nil {
-		markets = append(markets, *result)
+	markets := make([]inplayMarket, 0, 6)
+	if market, ok := normalizedInplayMatchResult(values[inplayBetFulltime]); ok {
+		markets = append(markets, market)
 	}
-	if total != nil {
-		markets = append(markets, *total)
+	if market, ok := normalizedInplayTotal(values[inplayBetOverUnder]); ok {
+		markets = append(markets, market)
+	}
+	home, away := item.Teams.Home.Goals, item.Teams.Away.Goals
+	haveScore := home != nil && away != nil && *home >= 0 && *away >= 0
+	for _, definition := range inplayFixedMarkets {
+		if definition.id == inplayBetBothTeamsScore && (!haveScore || !sports.InplayOutcomePossible(definition.code, "", *home, *away)) {
+			continue
+		}
+		options := inplaySelections(values[definition.id], definition.normalize)
+		if len(options) == definition.size {
+			markets = append(markets, inplayMarket{
+				Code: definition.code, Name: definition.name, Rule: definition.rule,
+				BetID: definition.id, Options: options,
+			})
+		}
+	}
+	if haveScore {
+		normalizeScore := func(value string) (string, string) {
+			if !inplayExactScore.MatchString(strings.TrimSpace(value)) {
+				return "", ""
+			}
+			code, name := normalizedCorrectScore(value)
+			if !sports.InplayOutcomePossible("LIVE_CORRECT_SCORE", code, *home, *away) {
+				return "", ""
+			}
+			return code, name
+		}
+		options := inplaySelections(values[inplayBetCorrectScore], normalizeScore)
+		if len(options) > 0 {
+			markets = append(markets, inplayMarket{
+				Code: "LIVE_CORRECT_SCORE", Name: "滚球·全场比分", Rule: "regular_time_score",
+				BetID: inplayBetCorrectScore, Options: options,
+			})
+		}
 	}
 	return markets
+}
+
+var inplayExactScore = regexp.MustCompile(`^[0-9]{1,2}[-:][0-9]{1,2}$`)
+
+var inplayFixedMarkets = []struct {
+	id               int64
+	code, name, rule string
+	size             int
+	normalize        func(string) (string, string)
+}{
+	{inplayBetDoubleChance, "LIVE_DOUBLE_CHANCE", "滚球·双重机会", "regular_time_double_chance", 3, normalizedDoubleChance},
+	{inplayBetBothTeamsScore, "LIVE_BOTH_TEAMS_SCORE", "滚球·双方进球", "regular_time_both_teams_score", 2, normalizedBothTeamsScore},
+	{inplayBetOddEven, "LIVE_ODD_EVEN", "滚球·总进球单双", "regular_time_total_odd_even", 2, normalizedOddEven},
+}
+
+// In-play prices may include several quotes for one selection. Only a
+// uniquely identified main quote is usable in that case.
+func inplaySelections(values []apiFootballLiveOddValue, normalize func(string) (string, string)) []inplayOption {
+	type selection struct {
+		option           inplayOption
+		count, mainCount int
+	}
+	byCode := make(map[string]*selection)
+	ordered := make([]*selection, 0, len(values))
+	for _, value := range values {
+		if value.Handicap != "" {
+			continue
+		}
+		code, name := normalize(string(value.Value))
+		if code == "" {
+			continue
+		}
+		row := byCode[code]
+		if row == nil {
+			row = &selection{}
+			byCode[code] = row
+			ordered = append(ordered, row)
+		}
+		row.count++
+		main := value.Main != nil && *value.Main
+		if main {
+			row.mainCount++
+		}
+		if row.count == 1 || main {
+			odds, _ := scaledSportsOdds(string(value.Odd))
+			row.option = inplayOption{Code: code, Name: name, OddsScaled: odds, Suspended: value.Suspended}
+		}
+	}
+	options := make([]inplayOption, 0, len(ordered))
+	for _, row := range ordered {
+		if row.count == 1 || row.mainCount == 1 {
+			options = append(options, row.option)
+		}
+	}
+	return options
 }
 
 func normalizedInplayMatchResult(values []apiFootballLiveOddValue) (inplayMarket, bool) {

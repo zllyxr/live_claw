@@ -335,7 +335,8 @@ const zhCN = {
     displayOnly: "滚球仅展示",
     liveClosed: "滚球已封盘",
     noLiveMarkets: "暂无滚球盘口",
-    noLiveMarketsDescription: "比赛进行中，有可用的全场胜平负或大小 2.5 报价时会显示在这里。"
+    settlementPeriod: "按常规时间比分结算，含伤停补时，不含加时赛和点球大战。",
+    noLiveMarketsDescription: "比赛进行中，有新的滚球报价时会在这里显示。"
   },
   sportsRecord: {
     title: "体育投注记录",
@@ -778,7 +779,8 @@ const enUS = {
     displayOnly: "In-play display only",
     liveClosed: "In-play closed",
     noLiveMarkets: "No in-play markets",
-    noLiveMarketsDescription: "Full-time result and over/under 2.5 appear here while prices are available."
+    settlementPeriod: "Settled on the score after 90 minutes plus stoppage time. Extra time and penalty shoot-outs are excluded.",
+    noLiveMarketsDescription: "Live markets appear here when new prices are available."
   },
   sportsRecord: {
     title: "Sports bet records",
@@ -1220,7 +1222,8 @@ const jaJP = {
     displayOnly: "ライブ表示のみ",
     liveClosed: "ライブ終了",
     noLiveMarkets: "ライブマーケットはありません",
-    noLiveMarketsDescription: "試合中、90分の勝敗とオーバー/アンダー2.5の価格があるとここに表示されます。"
+    settlementPeriod: "90分とアディショナルタイムの結果で精算します。延長戦とPK戦は含みません。",
+    noLiveMarketsDescription: "試合中のオッズが届くと、ここに表示されます。"
   },
   sportsRecord: {
     title: "スポーツベット履歴",
@@ -1662,7 +1665,8 @@ const koKR = {
     displayOnly: "인플레이 표시 전용",
     liveClosed: "인플레이 마감",
     noLiveMarkets: "인플레이 마켓이 없습니다",
-    noLiveMarketsDescription: "경기 중 90분 승무패와 오버/언더 2.5 배당이 있으면 여기에 표시됩니다."
+    settlementPeriod: "정규시간 90분과 추가시간의 점수로 정산합니다. 연장전과 승부차기는 제외됩니다.",
+    noLiveMarketsDescription: "경기 중 새로운 배당이 들어오면 여기에 표시됩니다."
   },
   sportsRecord: {
     title: "스포츠 베팅 기록",
