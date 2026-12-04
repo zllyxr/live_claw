@@ -133,6 +133,49 @@ services:
       driver: "none"
     restart: unless-stopped
 
+  mibew:
+    profiles: ["mibew"]
+    image: claw-mibew:3.6.0
+    build: ./mibew
+    volumes:
+      - &mibew_config
+        type: bind
+        source: ${MIBEW_CONFIG_FILE:-/etc/liveclaw/mibew/config.yml}
+        target: /var/www/html/configs/config.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - mibew_avatars:/var/www/html/files/avatar
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://localhost/operator/login | grep -q 'name="password"'
+      interval: 30s
+      timeout: 5s
+      retries: 4
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    restart: unless-stopped
+
+  mibew-cron:
+    profiles: ["mibew"]
+    image: claw-mibew:3.6.0
+    user: www-data
+    volumes:
+      - *mibew_config
+    depends_on:
+      mibew:
+        condition: service_healthy
+    command: ["sh", "-ec", "while :; do php cron.php; sleep 60; done"]
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    restart: unless-stopped
+
   migrate:
     <<: *app-service
     build:
@@ -541,3 +584,5 @@ volumes:
     name: claw-v2-production-bepusdt-data
   bepusdt_logs:
     name: claw-v2-production-bepusdt-logs
+  mibew_avatars:
+    name: claw-v2-production-mibew-avatars
