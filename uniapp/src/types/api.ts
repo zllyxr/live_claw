@@ -339,6 +339,10 @@ export interface SportsMatch {
   markets?: SportsMarket[];
   market_count?: string | number;
   match_time?: string;
+  live_period?: string;
+  live_minute?: string | number;
+  inplay_state?: string;
+  inplay_state_text?: string;
   [key: string]: unknown;
 }
 
@@ -367,6 +371,9 @@ export interface SportsMarketOption {
   odds?: string | number;
   option_code?: string;
   option_name?: string;
+  /** Server quote version; an in-play bet must echo the version it confirmed. */
+  quote_version?: string | number;
+  suspended?: string | number;
   [key: string]: unknown;
 }
 
@@ -384,6 +391,11 @@ export interface SportsMarketBundle {
   bet_open?: string | number;
   bet_status_text?: string;
   close_countdown?: string | number;
+  /** "prematch" or "live" */
+  phase?: string;
+  /** open, suspended, stale or closed for in-play matches */
+  inplay_state?: string;
+  refresh_seconds?: string | number;
   coin?: string | number;
   markets?: SportsMarket[];
   match?: SportsMatch;

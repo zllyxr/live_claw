@@ -408,9 +408,10 @@
                   :key="optionId(option)"
                   class="live-bet-option sports"
                   :class="{ active: optionId(liveSportsOption) === optionId(option) }"
-                  @tap="liveSportsOption = option"
+                  :disabled="Number(option.suspended) === 1"
+                  @tap="selectLiveSportsOption(option)"
                 >
-                  {{ optionName(option) }} @{{ optionOdds(option) }}
+                  {{ optionName(option) }} @{{ Number(option.suspended) === 1 ? t("commerce.sportsDetail.suspended") : optionOdds(option) }}
                 </button>
               </view>
             </view>
@@ -542,8 +543,10 @@ import {
   setLiveAdmin,
   shutUpLiveUser,
   submitLotteryBet,
-  submitSportsBet
+  submitSportsBet,
+  newSportsBetTraceId
 } from "@/api/services";
+import { ApiError } from "@/api/client";
 import type { LiveGift, LiveGiftBundle, LotteryGame, LotteryHome, SportsHome, SportsMatch, UserProfile } from "@/types/api";
 import { getSession, isLoggedIn, requireLogin } from "@/utils/session";
 import { displayUrl, staticAsset } from "@/utils/url";
@@ -2037,6 +2040,15 @@ async function confirmLiveLotteryBet() {
   }
 }
 
+function selectLiveSportsOption(option: Record<string, unknown>) {
+  if (Number(option.suspended) === 1) return;
+  liveSportsOption.value = option;
+  liveSportsTrace = undefined;
+}
+
+/** One confirmation keeps one trace id so a retried request never duplicates the order. */
+let liveSportsTrace: { key: string; id: string } | undefined;
+
 async function confirmLiveSportsBet() {
   const match = liveSportsMatch.value;
   const option = liveSportsOption.value;
@@ -2049,17 +2061,49 @@ async function confirmLiveSportsBet() {
     uni.showToast({ title: t("live.enterValidAmount"), icon: "none" });
     return;
   }
+  if (Number(option.suspended) === 1) {
+    uni.showToast({ title: t("commerce.sportsDetail.marketSuspended"), icon: "none" });
+    return;
+  }
+  const quoteVersion = String(option.quote_version ?? "");
+  const key = [liveSportsMatchId(match), optionId(option), quoteVersion, amount].join("|");
+  if (!liveSportsTrace || liveSportsTrace.key !== key) {
+    liveSportsTrace = { key, id: newSportsBetTraceId(optionId(option)) };
+  }
   liveGameLoading.value = true;
   try {
     await submitSportsBet({
       matchId: liveSportsMatchId(match),
       optionId: optionId(option),
-      amount
+      amount,
+      quoteVersion,
+      clientTraceId: liveSportsTrace.id
     });
+    liveSportsTrace = undefined;
     uni.showToast({ title: t("live.betSuccess"), icon: "none" });
     await openLiveSportsRecords(match, "sportsBet");
   } catch (error: any) {
-    uni.showToast({ title: error?.message || t("live.betFailed"), icon: "none" });
+    const code = error instanceof ApiError ? error.code : -1;
+    if (![-1, 500, 1001].includes(code)) liveSportsTrace = undefined;
+    if (code === 1013 || code === 1014) {
+      // Show the new price; the user confirms again with the new quote.
+      const previousOdds = optionOdds(option);
+      try {
+        liveSportsMarkets.value = await getSportsBetMarkets(liveSportsMatchId(match));
+        const latest = liveSportsMarketList.value
+          .flatMap((market) => marketOptions(market))
+          .find((item) => optionId(item) === optionId(option));
+        liveSportsOption.value = latest && Number(latest.suspended) !== 1 ? latest : undefined;
+        const message = latest && code === 1013
+          ? `${error.message} ${previousOdds} → ${optionOdds(latest)}`
+          : error.message;
+        uni.showToast({ title: message, icon: "none" });
+      } catch {
+        uni.showToast({ title: error.message, icon: "none" });
+      }
+    } else {
+      uni.showToast({ title: error?.message || t("live.betFailed"), icon: "none" });
+    }
   } finally {
     liveGameLoading.value = false;
   }

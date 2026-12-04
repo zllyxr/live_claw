@@ -32,6 +32,7 @@ type Config struct {
 	SportsLiveInterval    time.Duration
 	SportsCatalogInterval time.Duration
 	SportsOddsInterval    time.Duration
+	SportsInplay          SportsInplayConfig
 	LegacyAuthCode        string
 	LegacyTablePrefix     string
 	ShutdownGrace         time.Duration
@@ -80,6 +81,14 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	sportsInplayInterval, err := boundedDurationEnv("V2_SPORTS_INPLAY_INTERVAL", 30*time.Second, 5*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	sportsInplayStaleAfter, err := boundedDurationEnv("V2_SPORTS_INPLAY_STALE_AFTER", 90*time.Second, 10*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
 
 	cfg := Config{
 		ListenAddress:         env("V2_LISTEN_ADDR", ":8080"),
@@ -103,9 +112,16 @@ func Load() (Config, error) {
 		SportsLiveInterval:    sportsLiveInterval,
 		SportsCatalogInterval: sportsCatalogInterval,
 		SportsOddsInterval:    sportsOddsInterval,
-		LegacyAuthCode:        os.Getenv("V2_LEGACY_AUTHCODE"),
-		LegacyTablePrefix:     env("V2_LEGACY_TABLE_PREFIX", "cmf_"),
-		ShutdownGrace:         time.Duration(graceSeconds) * time.Second,
+		SportsInplay: SportsInplayConfig{
+			SyncEnabled:    flagEnv("V2_SPORTS_INPLAY_SYNC"),
+			DisplayEnabled: flagEnv("V2_SPORTS_INPLAY_DISPLAY"),
+			BettingEnabled: flagEnv("V2_SPORTS_INPLAY_BETTING"),
+			Interval:       sportsInplayInterval,
+			StaleAfter:     sportsInplayStaleAfter,
+		},
+		LegacyAuthCode:    os.Getenv("V2_LEGACY_AUTHCODE"),
+		LegacyTablePrefix: env("V2_LEGACY_TABLE_PREFIX", "cmf_"),
+		ShutdownGrace:     time.Duration(graceSeconds) * time.Second,
 		SMTP: mailer.Config{
 			Host:     strings.TrimSpace(os.Getenv("V2_SMTP_HOST")),
 			Port:     env("V2_SMTP_PORT", "587"),
@@ -131,6 +147,38 @@ func durationEnv(key string, fallback time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a duration of at least one minute", key)
 	}
 	return parsed, nil
+}
+
+func boundedDurationEnv(key string, fallback, minimum time.Duration) (time.Duration, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed < minimum {
+		return 0, fmt.Errorf("%s must be a duration of at least %s", key, minimum)
+	}
+	return parsed, nil
+}
+
+func flagEnv(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// SportsInplayConfig keeps collection, display and betting independently
+// switchable. Turning off display or collection stops new in-play quotes
+// without touching recorded matches, results or orders.
+type SportsInplayConfig struct {
+	SyncEnabled    bool
+	DisplayEnabled bool
+	BettingEnabled bool
+	Interval       time.Duration
+	StaleAfter     time.Duration
 }
 
 func env(key, fallback string) string {

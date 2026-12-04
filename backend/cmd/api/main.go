@@ -68,12 +68,18 @@ func main() {
 	imService := im.New(dependencies.DB, dependencies.Redis)
 	imService.SetMediaBaseURL(cfg.MediaBaseURL)
 	liveService := live.New(dependencies.DB, dependencies.Redis, cfg.PublicURL)
+	sportsService := sports.New(dependencies.DB, walletService)
+	sportsService.ConfigureInplay(sports.InplayConfig{
+		Display:    cfg.SportsInplay.DisplayEnabled,
+		Betting:    cfg.SportsInplay.BettingEnabled,
+		StaleAfter: cfg.SportsInplay.StaleAfter,
+	})
 	apiServer := server.New(
 		dependencies.DB, dependencies.Redis, authService,
 		home.New(home.NewSQLLoader(dependencies.DB, cfg.MediaBaseURL), dependencies.Redis, logger),
 		apprelease.New(dependencies.DB, storageService),
 		lottery.New(dependencies.DB, walletService, cfg.MediaBaseURL),
-		sports.New(dependencies.DB, walletService),
+		sportsService,
 		liveService,
 		invite.New(dependencies.DB),
 		storageService, walletService, paymentService, imService, cfg.MediaBaseURL, cfg.PublicURL,

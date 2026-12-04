@@ -50,7 +50,7 @@
         <view class="match-head">
           <view class="sport-pill">{{ t("commerce.sportsHome.footballIcon") }}</view>
           <text class="league-title">{{ matchLeagueName(match) }}</text>
-          <text class="half-pill" :class="{ live: isLiveText(match.status_text) }">{{ statusText(match.status_text) }}</text>
+          <text class="half-pill" :class="{ live: isLiveText(match.status_text) }">{{ statusText(match.status_text) }}<template v-if="match.live_minute"> {{ match.live_minute }}'</template></text>
         </view>
 
         <view class="score-wrap">
@@ -62,7 +62,8 @@
           </view>
           <view class="score-main">
             <text class="score" :class="{ upcoming: !matchHasStarted(match) }">{{ scoreText(match) }}</text>
-            <text class="score-sub">{{ match.kickoff_text || match.kickoff_time_text || match.match_time || "" }}</text>
+            <text v-if="match.inplay_state_text" class="score-sub inplay" :class="match.inplay_state">{{ inplayText(match) }}</text>
+            <text v-else class="score-sub">{{ match.kickoff_text || match.kickoff_time_text || match.match_time || "" }}</text>
           </view>
           <view class="team-block">
             <view class="team-logo-ring">
@@ -139,6 +140,8 @@ const currentTime = ref("");
 const serverOffsetSeconds = ref(0);
 let loadedOnce = false;
 let clockTimer: ReturnType<typeof setInterval> | undefined;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let pageVisible = false;
 
 const matches = computed(() => home.value?.matches || []);
 const matchesTitle = computed(() =>
@@ -248,7 +251,17 @@ function stopClock() {
 
 function isLiveText(text?: string) {
   const value = String(text || "");
-  return value.includes("进行") || value.includes("上半") || value.includes("下半") || value.toUpperCase().includes("LIVE");
+  return value.includes("进行") || value.includes("上半") || value.includes("下半") || value.includes("中场") ||
+    value.toUpperCase().includes("LIVE");
+}
+
+function inplayText(match: SportsMatch) {
+  switch (match.inplay_state) {
+    case "open": return t("commerce.sportsDetail.inplay");
+    case "suspended": return t("commerce.sportsDetail.suspended");
+    case "stale": return t("commerce.sportsDetail.updating");
+    default: return t("commerce.sportsDetail.liveClosed");
+  }
 }
 
 function tabName(tab: { key: string; name?: string }) {
@@ -332,11 +345,13 @@ function teamLogo(match: SportsMatch, side: "home" | "away") {
 
 function predictionCards(match: SportsMatch) {
   const markets = Array.isArray(match.markets) ? match.markets : [];
-  const market = markets.find((item) => item.market_code === "MATCH_RESULT") || markets[0];
+  const market = markets.find((item) => item.market_code === "MATCH_RESULT" || item.market_code === "LIVE_MATCH_RESULT") || markets[0];
   const options = Array.isArray(market?.options) ? market.options.slice(0, 3) : [];
   const cards = options.map((option) => ({
     name: String(option.option_name || option.option_code || t("commerce.common.betOption")),
-    value: `${t("commerce.common.odds")} ${String(option.odds || "-")}`
+    value: Number(option.suspended) === 1
+      ? t("commerce.sportsDetail.suspended")
+      : `${t("commerce.common.odds")} ${String(option.odds || "-")}`
   }));
   const marketCount = Number(match.market_count || markets.length || 0);
   if (marketCount > 0) {
@@ -367,10 +382,14 @@ function scoreText(match: SportsMatch) {
   return String(match.score_text || `${match.home_score ?? "-"} : ${match.away_score ?? "-"}`);
 }
 
-async function load() {
-  loading.value = true;
+let loadSerial = 0;
+async function load(silent = false) {
+  const serial = ++loadSerial;
+  if (!silent) loading.value = true;
   try {
-    home.value = await getSportsHome(selectedTab.value);
+    const next = await getSportsHome(selectedTab.value);
+    if (serial !== loadSerial) return;
+    home.value = next;
     const apiTabs = (home.value?.tabs || [])
       .map((item) => ({ key: String(item.key || ""), name: String(item.name || "") }))
       .filter((item) => item.key && item.name);
@@ -380,19 +399,53 @@ async function load() {
     selectedTab.value = home.value?.selected_tab || selectedTab.value;
     syncServerClock();
   } catch (error: any) {
-    uni.showToast({ title: error?.message || t("commerce.sportsHome.loadFailed"), icon: "none" });
+    if (!silent && serial === loadSerial) {
+      uni.showToast({ title: error?.message || t("commerce.sportsHome.loadFailed"), icon: "none" });
+    }
   } finally {
-    loading.value = false;
-    uni.stopPullDownRefresh();
+    if (serial === loadSerial) {
+      loading.value = false;
+      uni.stopPullDownRefresh();
+    }
   }
 }
+
+function stopRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+}
+
+// Refresh only while visible; the server tells how often (faster on the
+// in-play tab). Every client reads the same server snapshot.
+function scheduleRefresh() {
+  stopRefresh();
+  if (!pageVisible) return;
+  const seconds = Math.max(5, Number(home.value?.refresh_seconds) || 60);
+  refreshTimer = setTimeout(async () => {
+    if (!pageVisible) return;
+    await load(true);
+    scheduleRefresh();
+  }, seconds * 1000);
+}
+
+// #ifdef H5
+function visibilityChanged() {
+  if (document.hidden) {
+    pageVisible = false;
+    stopRefresh();
+  } else if (loadedOnce) {
+    pageVisible = true;
+    void load(true).then(scheduleRefresh);
+  }
+}
+// #endif
 
 function selectTab(tab: string) {
   if (selectedTab.value === tab) {
     return;
   }
   selectedTab.value = tab;
-  void load();
+  void load().then(scheduleRefresh);
 }
 
 function openMatch(match: SportsMatch) {
@@ -411,14 +464,27 @@ function openHistory() {
 
 onShow(() => {
   startClock();
-  if (!loadedOnce) {
-    loadedOnce = true;
-    void load();
-  }
+  pageVisible = true;
+  // #ifdef H5
+  document.addEventListener("visibilitychange", visibilityChanged);
+  // #endif
+  // Coming back shows the latest data first, then resumes the refresh cycle.
+  const first = !loadedOnce;
+  loadedOnce = true;
+  void load(!first).then(scheduleRefresh);
 });
 
-onHide(stopClock);
-onUnload(stopClock);
+function pausePage() {
+  pageVisible = false;
+  stopRefresh();
+  stopClock();
+  // #ifdef H5
+  document.removeEventListener("visibilitychange", visibilityChanged);
+  // #endif
+}
+
+onHide(pausePage);
+onUnload(pausePage);
 
 onPullDownRefresh(() => {
   updateClock();
@@ -905,4 +971,7 @@ onPullDownRefresh(() => {
   color: var(--ink-3);
   font-size: 19rpx;
 }
+.score-sub.inplay { font-weight: 700; color: #2d7357; }
+.score-sub.inplay.suspended, .score-sub.inplay.stale { color: #8a6d1f; }
+.score-sub.inplay.closed { color: #6b7a76; }
 </style>

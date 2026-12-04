@@ -23,6 +23,10 @@ type SportsSyncConfig struct {
 	LiveInterval    time.Duration
 	CatalogInterval time.Duration
 	OddsInterval    time.Duration
+	// In-play quote collection is independent of the pre-match jobs and is
+	// off unless explicitly enabled.
+	InplayEnabled  bool
+	InplayInterval time.Duration
 }
 
 type sportsSyncState struct {
@@ -44,6 +48,9 @@ func (r *Runner) ConfigureSportsSync(config SportsSyncConfig) {
 	}
 	if config.OddsInterval < time.Minute {
 		config.OddsInterval = 3 * time.Hour
+	}
+	if config.InplayInterval < 5*time.Second {
+		config.InplayInterval = 30 * time.Second
 	}
 	r.sports = sportsSyncState{
 		config: config,
@@ -148,8 +155,9 @@ type apiFootballFixture struct {
 		ID        int64 `json:"id"`
 		Timestamp int64 `json:"timestamp"`
 		Status    struct {
-			Long  string `json:"long"`
-			Short string `json:"short"`
+			Long    string `json:"long"`
+			Short   string `json:"short"`
+			Elapsed *int   `json:"elapsed"`
 		} `json:"status"`
 	} `json:"fixture"`
 	League struct {
@@ -171,16 +179,42 @@ type apiFootballFixture struct {
 		Home *int `json:"home"`
 		Away *int `json:"away"`
 	} `json:"goals"`
+	Score struct {
+		// Regular-time (90 minutes plus stoppage) score. API-Football fills it
+		// when the match finishes; goals also include extra time.
+		Fulltime struct {
+			Home *int `json:"home"`
+			Away *int `json:"away"`
+		} `json:"fulltime"`
+	} `json:"score"`
+}
+
+// regularTimeScore returns the authoritative 90-minute score of a finished
+// fixture. A match that went to extra time is only known through
+// score.fulltime; without it the result stays pending review.
+func regularTimeScore(fixture apiFootballFixture) (int, int, bool) {
+	full := fixture.Score.Fulltime
+	if full.Home != nil && full.Away != nil && *full.Home >= 0 && *full.Away >= 0 {
+		return *full.Home, *full.Away, true
+	}
+	if strings.EqualFold(strings.TrimSpace(fixture.Fixture.Status.Short), "FT") &&
+		fixture.Goals.Home != nil && fixture.Goals.Away != nil {
+		return *fixture.Goals.Home, *fixture.Goals.Away, true
+	}
+	return 0, 0, false
 }
 
 // Follow imported fixtures until they finish. The upstream live feed drops
 // finished fixtures, so polling it alone can miss the final score and status.
 func (r *Runner) syncSportsTrackedFixtures(ctx context.Context) (int, error) {
+	// Finished fixtures without an authoritative 90-minute score stay tracked
+	// for a week so a late upstream update can still confirm them.
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT source_match_id FROM sports_matches
-		WHERE source='api-football' AND settle_status=0
-		  AND match_status NOT IN ('FT','CANCELLED') AND kickoff_at<=?
-		ORDER BY id`, r.now())
+		WHERE source='api-football' AND settle_status=0 AND kickoff_at<=?
+		  AND (match_status NOT IN ('FT','CANCELLED')
+		       OR (match_status='FT' AND result_status=2 AND kickoff_at>=?))
+		ORDER BY id`, r.now(), r.now().Add(-7*24*time.Hour))
 	if err != nil {
 		return 0, err
 	}
@@ -299,6 +333,18 @@ func (r *Runner) storeSportsFixture(
 	if err != nil {
 		return false, err
 	}
+	livePeriod := ""
+	if rawShort := strings.ToUpper(strings.TrimSpace(fixture.Fixture.Status.Short)); status != "NS" && len(rawShort) <= 10 {
+		livePeriod = rawShort
+	}
+	var elapsed any
+	if value := fixture.Fixture.Status.Elapsed; value != nil && *value >= 0 && *value < 200 {
+		elapsed = *value
+	}
+	// The in-play feed is fresher than this job; only fill the period from
+	// fixtures while no recent in-play snapshot exists. Terminal states win.
+	terminal := sportsMatchIsTerminal(status)
+	inplayFreshSince := r.now().Add(-2 * time.Minute)
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, err
@@ -320,6 +366,11 @@ func (r *Runner) storeSportsFixture(
 			away_score=IF(settle_status<>0,away_score,VALUES(away_score)),
 			match_status=IF(settle_status<>0,match_status,VALUES(match_status)),
 			bet_status=IF(settle_status<>0,bet_status,VALUES(bet_status)),
+			live_period=IF(settle_status<>0 OR (? AND live_quote_received_at>=?),
+			               live_period,?),
+			live_elapsed=IF(settle_status<>0 OR (? AND live_quote_received_at>=?),
+			                live_elapsed,?),
+			live_feed_state=IF(? AND live_feed_state<>0,4,live_feed_state),
 			raw_payload=VALUES(raw_payload),source_updated_at=VALUES(source_updated_at)`,
 		publicID, strconv.FormatInt(fixture.Fixture.ID, 10),
 		boundedSportsText(fixture.League.Name, 190),
@@ -329,6 +380,9 @@ func (r *Runner) storeSportsFixture(
 		boundedSportsText(fixture.Teams.Home.Logo, 1000),
 		boundedSportsText(fixture.Teams.Away.Logo, 1000),
 		kickoffAt, betCloseAt, homeScore, awayScore, status, betStatus, rawPayload,
+		!terminal, inplayFreshSince, livePeriod,
+		!terminal, inplayFreshSince, elapsed,
+		terminal,
 	)
 	if err != nil {
 		return false, err
@@ -342,14 +396,36 @@ func (r *Runner) storeSportsFixture(
 	).Scan(&matchID, &settleStatus); err != nil {
 		return false, err
 	}
-	if settleStatus == 0 && (status == "FT" || status == "CANCELLED") {
-		if status == "FT" {
-			if err = finalizeSportsMarketResults(ctx, tx, matchID, homeScore, awayScore); err != nil {
+	if settleStatus == 0 && status == "FT" {
+		regularHome, regularAway, known := regularTimeScore(fixture)
+		if !known {
+			// Keep the result pending: orders must not be settled from a total
+			// that includes extra time or penalties.
+			if _, err = tx.ExecContext(ctx, `
+				UPDATE sports_matches SET bet_status=0,result_status=2 WHERE id=?`,
+				matchID,
+			); err != nil {
+				return false, err
+			}
+		} else {
+			if err = finalizeSportsMarketResults(ctx, tx, matchID, regularHome, regularAway); err != nil {
+				return false, err
+			}
+			if _, err = tx.ExecContext(ctx, `
+				UPDATE sports_matches
+				SET bet_status=0,settle_status=1,result_status=1,
+				    regular_home_score=?,regular_away_score=?
+				WHERE id=?`,
+				regularHome, regularAway, matchID,
+			); err != nil {
 				return false, err
 			}
 		}
+	} else if settleStatus == 0 && status == "CANCELLED" {
+		// Postponed, cancelled, abandoned, awarded and walkover fixtures void
+		// every bet: the settlement job refunds each order in full.
 		if _, err = tx.ExecContext(ctx, `
-			UPDATE sports_matches SET bet_status=0,settle_status=1 WHERE id=?`,
+			UPDATE sports_matches SET bet_status=0,settle_status=1,result_status=1 WHERE id=?`,
 			matchID,
 		); err != nil {
 			return false, err
@@ -420,6 +496,20 @@ func finalizeSportsMarketResults(
 	}
 	if err = updateSportsMarketWinners(
 		ctx, tx, matchID, "TOTAL_GOALS", totalWinners,
+	); err != nil {
+		return err
+	}
+	if err = updateSportsMarketWinners(
+		ctx, tx, matchID, "LIVE_MATCH_RESULT", []string{matchWinner},
+	); err != nil {
+		return err
+	}
+	liveTotal := "UNDER_2_5"
+	if homeScore+awayScore > 2 {
+		liveTotal = "OVER_2_5"
+	}
+	if err = updateSportsMarketWinners(
+		ctx, tx, matchID, "LIVE_TOTAL_GOALS", []string{liveTotal},
 	); err != nil {
 		return err
 	}
@@ -708,6 +798,7 @@ func (r *Runner) reconcileSportsOddsSnapshot(
 		LEFT JOIN current_sports_odds_fixture_ids current_fixture
 		  ON current_fixture.source_match_id=match_row.source_match_id
 		WHERE match_row.source='api-football'
+		  AND match_row.match_status='NS'
 		  AND match_row.kickoff_at>=?
 		  AND match_row.kickoff_at<?
 		  AND current_fixture.source_match_id IS NULL`,
@@ -808,7 +899,7 @@ func (r *Runner) storeSportsOdds(ctx context.Context, item apiFootballOdds) (int
 		return 0, nil
 	}
 	if _, err = tx.ExecContext(ctx, `
-		UPDATE sports_markets SET status=0 WHERE match_id=?`,
+		UPDATE sports_markets SET status=0 WHERE match_id=? AND phase='prematch'`,
 		matchID,
 	); err != nil {
 		return 0, err
@@ -817,8 +908,8 @@ func (r *Runner) storeSportsOdds(ctx context.Context, item apiFootballOdds) (int
 	for marketIndex, market := range markets {
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO sports_markets
-				(match_id,market_code,name,settlement_rule,status,sort_order)
-			VALUES(?,?,?,?,1,?)
+				(match_id,phase,market_code,name,settlement_rule,status,sort_order)
+			VALUES(?,'prematch',?,?,?,1,?)
 			ON DUPLICATE KEY UPDATE
 				name=VALUES(name),settlement_rule=VALUES(settlement_rule),
 				status=1,sort_order=VALUES(sort_order)`,

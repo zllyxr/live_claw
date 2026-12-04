@@ -1,0 +1,519 @@
+{
+ "get": "odds/live",
+ "parameters": [],
+ "errors": [],
+ "results": 5,
+ "paging": {
+  "current": 1,
+  "total": 1
+ },
+ "response": [
+  {
+   "fixture": {
+    "id": 1650870,
+    "status": {
+     "long": "Second Half",
+     "elapsed": 91,
+     "seconds": "91:03"
+    }
+   },
+   "league": {
+    "id": 666,
+    "season": 2026
+   },
+   "teams": {
+    "home": {
+     "id": 1751,
+     "goals": 1
+    },
+    "away": {
+     "id": 1735,
+     "goals": 1
+    }
+   },
+   "status": {
+    "stopped": false,
+    "blocked": false,
+    "finished": false
+   },
+   "update": "2026-12-04T08:46:29+00:00",
+   "odds": [
+    {
+     "id": 36,
+     "name": "Over/Under Line",
+     "values": [
+      {
+       "value": "Over",
+       "odd": "5.9",
+       "handicap": "2.5",
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "1.13",
+       "handicap": "2.5",
+       "main": null,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 59,
+     "name": "Fulltime Result",
+     "values": [
+      {
+       "value": "Home",
+       "odd": "9",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Draw",
+       "odd": "1.125",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Away",
+       "odd": "11",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fixture": {
+    "id": 1650726,
+    "status": {
+     "long": "First Half",
+     "elapsed": 16,
+     "seconds": "16:14"
+    }
+   },
+   "league": {
+    "id": 1253,
+    "season": 2026
+   },
+   "teams": {
+    "home": {
+     "id": 24996,
+     "goals": 0
+    },
+    "away": {
+     "id": 28708,
+     "goals": 0
+    }
+   },
+   "status": {
+    "stopped": false,
+    "blocked": false,
+    "finished": false
+   },
+   "update": "2026-12-04T08:46:27+00:00",
+   "odds": [
+    {
+     "id": 59,
+     "name": "Fulltime Result",
+     "values": [
+      {
+       "value": "Home",
+       "odd": "1.909",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Draw",
+       "odd": "4",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Away",
+       "odd": "3.2",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Over/Under Line",
+     "values": [
+      {
+       "value": "Over",
+       "odd": "1.8",
+       "handicap": "2.5",
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "2",
+       "handicap": "2.5",
+       "main": null,
+       "suspended": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fixture": {
+    "id": 1650725,
+    "status": {
+     "long": "First Half",
+     "elapsed": 17,
+     "seconds": "16:57"
+    }
+   },
+   "league": {
+    "id": 1253,
+    "season": 2026
+   },
+   "teams": {
+    "home": {
+     "id": 15814,
+     "goals": 0
+    },
+    "away": {
+     "id": 15809,
+     "goals": 0
+    }
+   },
+   "status": {
+    "stopped": false,
+    "blocked": false,
+    "finished": false
+   },
+   "update": "2026-12-04T08:46:30+00:00",
+   "odds": [
+    {
+     "id": 59,
+     "name": "Fulltime Result",
+     "values": [
+      {
+       "value": "Home",
+       "odd": "2.375",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Draw",
+       "odd": "3.2",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Away",
+       "odd": "2.875",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 36,
+     "name": "Over/Under Line",
+     "values": [
+      {
+       "value": "Over",
+       "odd": "1.8",
+       "handicap": "2",
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "2",
+       "handicap": "2",
+       "main": null,
+       "suspended": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fixture": {
+    "id": 1622853,
+    "status": {
+     "long": "First Half",
+     "elapsed": 16,
+     "seconds": "16:23"
+    }
+   },
+   "league": {
+    "id": 274,
+    "season": 2026
+   },
+   "teams": {
+    "home": {
+     "id": 2448,
+     "goals": 0
+    },
+    "away": {
+     "id": 2441,
+     "goals": 0
+    }
+   },
+   "status": {
+    "stopped": false,
+    "blocked": true,
+    "finished": false
+   },
+   "update": "2026-12-04T08:46:27+00:00",
+   "odds": [
+    {
+     "id": 36,
+     "name": "Over/Under Line",
+     "values": [
+      {
+       "value": "Over",
+       "odd": "1.75",
+       "handicap": "2.5",
+       "main": true,
+       "suspended": true
+      },
+      {
+       "value": "Under",
+       "odd": "1.95",
+       "handicap": "2.5",
+       "main": true,
+       "suspended": true
+      },
+      {
+       "value": "Over",
+       "odd": "2",
+       "handicap": "2.75",
+       "main": true,
+       "suspended": true
+      },
+      {
+       "value": "Under",
+       "odd": "1.8",
+       "handicap": "2.75",
+       "main": true,
+       "suspended": true
+      },
+      {
+       "value": "Over",
+       "odd": "2.475",
+       "handicap": "3.25",
+       "main": false,
+       "suspended": true
+      },
+      {
+       "value": "Under",
+       "odd": "1.475",
+       "handicap": "3.25",
+       "main": false,
+       "suspended": true
+      },
+      {
+       "value": "Over",
+       "odd": "1.55",
+       "handicap": "2.25",
+       "main": false,
+       "suspended": true
+      },
+      {
+       "value": "Under",
+       "odd": "2.3",
+       "handicap": "2.25",
+       "main": false,
+       "suspended": true
+      },
+      {
+       "value": "Over",
+       "odd": "2.25",
+       "handicap": "3",
+       "main": false,
+       "suspended": true
+      },
+      {
+       "value": "Under",
+       "odd": "1.575",
+       "handicap": "3",
+       "main": false,
+       "suspended": true
+      }
+     ]
+    },
+    {
+     "id": 59,
+     "name": "Fulltime Result",
+     "values": [
+      {
+       "value": "Home",
+       "odd": "1.444",
+       "handicap": null,
+       "main": null,
+       "suspended": true
+      },
+      {
+       "value": "Draw",
+       "odd": "4.333",
+       "handicap": null,
+       "main": null,
+       "suspended": true
+      },
+      {
+       "value": "Away",
+       "odd": "6.5",
+       "handicap": null,
+       "main": null,
+       "suspended": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "fixture": {
+    "id": 1653365,
+    "status": {
+     "long": "First Half",
+     "elapsed": 11,
+     "seconds": "10:34"
+    }
+   },
+   "league": {
+    "id": 1202,
+    "season": 2026
+   },
+   "teams": {
+    "home": {
+     "id": 19705,
+     "goals": 0
+    },
+    "away": {
+     "id": 3776,
+     "goals": 0
+    }
+   },
+   "status": {
+    "stopped": false,
+    "blocked": false,
+    "finished": false
+   },
+   "update": "2026-12-04T08:46:30+00:00",
+   "odds": [
+    {
+     "id": 36,
+     "name": "Over/Under Line",
+     "values": [
+      {
+       "value": "Over",
+       "odd": "1.5",
+       "handicap": "1.5",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "2.5",
+       "handicap": "1.5",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Over",
+       "odd": "1.9",
+       "handicap": "2",
+       "main": true,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "1.9",
+       "handicap": "2",
+       "main": true,
+       "suspended": false
+      },
+      {
+       "value": "Over",
+       "odd": "2.25",
+       "handicap": "2.25",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "1.625",
+       "handicap": "2.25",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Over",
+       "odd": "1.65",
+       "handicap": "1.75",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "2.2",
+       "handicap": "1.75",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Over",
+       "odd": "2.5",
+       "handicap": "2.5",
+       "main": false,
+       "suspended": false
+      },
+      {
+       "value": "Under",
+       "odd": "1.5",
+       "handicap": "2.5",
+       "main": false,
+       "suspended": false
+      }
+     ]
+    },
+    {
+     "id": 59,
+     "name": "Fulltime Result",
+     "values": [
+      {
+       "value": "Home",
+       "odd": "2.25",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Draw",
+       "odd": "3",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      },
+      {
+       "value": "Away",
+       "odd": "3.5",
+       "handicap": null,
+       "main": null,
+       "suspended": false
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

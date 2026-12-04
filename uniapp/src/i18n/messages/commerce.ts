@@ -323,7 +323,18 @@ const zhCN = {
     confirmBet: "确认投注",
     loadFailed: "赛事详情加载失败",
     betSuccess: "投注成功",
-    betFailed: "投注失败"
+    betFailed: "投注失败",
+    suspended: "暂停",
+    inplay: "滚球",
+    quoteChanged: "赔率已变化，请确认新赔率",
+    previousOdds: "原赔率 {odds}",
+    acceptNewOdds: "接受新赔率并投注",
+    marketSuspended: "盘口暂停，请稍后",
+    updating: "更新中",
+    displayOnly: "滚球仅展示",
+    liveClosed: "滚球已封盘",
+    noLiveMarkets: "暂无滚球盘口",
+    noLiveMarketsDescription: "比赛进行中，有可用的全场胜平负或大小 2.5 报价时会显示在这里。"
   },
   sportsRecord: {
     title: "体育投注记录",
@@ -754,7 +765,18 @@ const enUS = {
     confirmBet: "Confirm bet",
     loadFailed: "Failed to load match details",
     betSuccess: "Bet placed",
-    betFailed: "Bet failed"
+    betFailed: "Bet failed",
+    suspended: "Suspended",
+    inplay: "In-play",
+    quoteChanged: "Odds changed. Please confirm the new price.",
+    previousOdds: "Was {odds}",
+    acceptNewOdds: "Accept new odds and bet",
+    marketSuspended: "Market suspended, please wait",
+    updating: "Updating",
+    displayOnly: "In-play display only",
+    liveClosed: "In-play closed",
+    noLiveMarkets: "No in-play markets",
+    noLiveMarketsDescription: "Full-time result and over/under 2.5 appear here while prices are available."
   },
   sportsRecord: {
     title: "Sports bet records",
@@ -1184,7 +1206,18 @@ const jaJP = {
     confirmBet: "ベットを確定",
     loadFailed: "試合詳細を読み込めませんでした",
     betSuccess: "ベットしました",
-    betFailed: "ベットに失敗しました"
+    betFailed: "ベットに失敗しました",
+    suspended: "一時停止",
+    inplay: "ライブ",
+    quoteChanged: "オッズが変わりました。新しいオッズをご確認ください",
+    previousOdds: "変更前 {odds}",
+    acceptNewOdds: "新しいオッズで投票",
+    marketSuspended: "マーケット一時停止中",
+    updating: "更新中",
+    displayOnly: "ライブ表示のみ",
+    liveClosed: "ライブ終了",
+    noLiveMarkets: "ライブマーケットはありません",
+    noLiveMarketsDescription: "試合中、90分の勝敗とオーバー/アンダー2.5の価格があるとここに表示されます。"
   },
   sportsRecord: {
     title: "スポーツベット履歴",
@@ -1614,7 +1647,18 @@ const koKR = {
     confirmBet: "베팅 확인",
     loadFailed: "경기 상세를 불러오지 못했습니다",
     betSuccess: "베팅이 완료되었습니다",
-    betFailed: "베팅에 실패했습니다"
+    betFailed: "베팅에 실패했습니다",
+    suspended: "일시 중지",
+    inplay: "인플레이",
+    quoteChanged: "배당이 변경되었습니다. 새 배당을 확인하세요",
+    previousOdds: "이전 {odds}",
+    acceptNewOdds: "새 배당으로 베팅",
+    marketSuspended: "마켓 일시 중지",
+    updating: "업데이트 중",
+    displayOnly: "인플레이 표시 전용",
+    liveClosed: "인플레이 마감",
+    noLiveMarkets: "인플레이 마켓이 없습니다",
+    noLiveMarketsDescription: "경기 중 90분 승무패와 오버/언더 2.5 배당이 있으면 여기에 표시됩니다."
   },
   sportsRecord: {
     title: "스포츠 베팅 기록",

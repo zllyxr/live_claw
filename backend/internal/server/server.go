@@ -479,7 +479,7 @@ func (s *Server) writeSportsCompat(w http.ResponseWriter, err error, data any) {
 	if code == 500 {
 		s.logger.Error("sports request", "error", err)
 	}
-	writeCompat(w, code, message, nil)
+	writeCompat(w, code, message, sports.PublicErrorData(err))
 }
 
 func (s *Server) writeLotteryCompat(w http.ResponseWriter, err error, data any) {

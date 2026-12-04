@@ -558,8 +558,10 @@ func (h *Handler) updateSportsOption(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err = tx.ExecContext(r.Context(), `
 		UPDATE sports_market_options
-		SET odds_scaled=?,result=?,status=?,source_updated_at=CURRENT_TIMESTAMP(3)
+		SET quote_version=IF(odds_scaled<>? OR status<>?,quote_version+1,quote_version),
+		    odds_scaled=?,result=?,status=?,source_updated_at=CURRENT_TIMESTAMP(3)
 		WHERE id=?`,
+		request.OddsScaled, request.Status,
 		request.OddsScaled, request.Result, request.Status, optionID,
 	); err != nil {
 		httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "更新盘口选项失败")

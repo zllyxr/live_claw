@@ -363,15 +363,28 @@ export function getSportsBetMarkets(matchId: string | number) {
   });
 }
 
+export function newSportsBetTraceId(optionId: string | number) {
+  return `UNI_SPORT_${Date.now()}_${optionId}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Submit one confirmed selection. Reuse the same clientTraceId when retrying
+ * the same confirmation so a lost response never creates a second order.
+ */
 export function submitSportsBet(args: {
   matchId: string | number;
   optionId: string | number;
   amount: string | number;
+  quoteVersion?: string | number;
+  clientTraceId?: string;
 }) {
+  const item: Record<string, number> = { option_id: Number(args.optionId), amount: Number(args.amount) };
+  const version = Number(args.quoteVersion);
+  if (Number.isSafeInteger(version) && version > 0) item.quote_version = version;
   return request("SportsBet.bet", {
     match_id: args.matchId,
-    client_trace_id: `UNI_SPORT_${Date.now()}_${args.optionId}`,
-    items: JSON.stringify([{ option_id: Number(args.optionId), amount: Number(args.amount) }])
+    client_trace_id: args.clientTraceId || newSportsBetTraceId(args.optionId),
+    items: JSON.stringify([item])
   });
 }
 

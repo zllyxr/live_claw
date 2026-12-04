@@ -1375,7 +1375,18 @@ const messages = {
       "confirmBet": "Xác nhận đặt cược",
       "loadFailed": "Không thể tải chi tiết trận đấu",
       "betSuccess": "Đã đặt cược",
-      "betFailed": "Đặt cược không thành công"
+      "betFailed": "Đặt cược không thành công",
+      "suspended": "Tạm dừng",
+      "inplay": "Trực tiếp",
+      "quoteChanged": "Tỷ lệ cược đã thay đổi, vui lòng xác nhận",
+      "previousOdds": "Trước đó {odds}",
+      "acceptNewOdds": "Chấp nhận tỷ lệ mới và đặt cược",
+      "marketSuspended": "Thị trường tạm dừng",
+      "updating": "Đang cập nhật",
+      "displayOnly": "Chỉ hiển thị trực tiếp",
+      "liveClosed": "Đã đóng cược trực tiếp",
+      "noLiveMarkets": "Không có thị trường trực tiếp",
+      "noLiveMarketsDescription": "Kết quả 90 phút và tài/xỉu 2.5 sẽ hiển thị khi có tỷ lệ."
     },
     "sportsRecord": {
       "title": "Kỷ lục cá cược thể thao",

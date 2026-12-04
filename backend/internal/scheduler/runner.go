@@ -24,6 +24,7 @@ type Runner struct {
 	logger *slog.Logger
 	now    func() time.Time
 	sports sportsSyncState
+	inplay sportsInplayState
 }
 
 func New(
@@ -40,6 +41,9 @@ func New(
 func (r *Runner) Run(ctx context.Context) error {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	if r.sports.config.InplayEnabled && r.sports.config.APIKey != "" && r.sports.config.BaseURL != "" {
+		go r.runSportsInplayLoop(ctx)
+	}
 	r.runSlow(ctx)
 	for {
 		select {

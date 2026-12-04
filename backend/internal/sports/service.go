@@ -22,6 +22,9 @@ type Error struct {
 	Code    int
 	Message string
 	Cause   error
+	// Data is returned to the client with the error, for example the current
+	// quotes when a confirmed price is no longer valid.
+	Data any
 }
 
 func (e *Error) Error() string {
@@ -42,11 +45,34 @@ func PublicError(err error) (int, string) {
 	return 500, "体育服务暂不可用"
 }
 
+// PublicErrorData returns the client-visible payload attached to err, if any.
+func PublicErrorData(err error) any {
+	var sportsError *Error
+	if errors.As(err, &sportsError) {
+		return sportsError.Data
+	}
+	return nil
+}
+
 type Service struct {
 	db     *sql.DB
 	wallet *wallet.Service
 	now    func() time.Time
+	inplay InplayConfig
 }
+
+// InplayConfig switches in-play display and betting independently. Quotes
+// older than StaleAfter are closed automatically.
+type InplayConfig struct {
+	Display    bool
+	Betting    bool
+	StaleAfter time.Duration
+}
+
+const (
+	errCodeQuoteChanged   = 1013
+	errCodeQuoteSuspended = 1014
+)
 
 type BetRequest struct {
 	UserID        int64
@@ -56,17 +82,20 @@ type BetRequest struct {
 }
 
 type betInput struct {
-	OptionID json.Number `json:"option_id"`
-	Amount   json.Number `json:"amount"`
+	OptionID     json.Number `json:"option_id"`
+	Amount       json.Number `json:"amount"`
+	QuoteVersion json.Number `json:"quote_version"`
 }
 
 type betOption struct {
-	ID         int64
-	MarketID   int64
-	MarketCode string
-	Name       string
-	OddsScaled int64
-	Amount     int64
+	ID           int64
+	MarketID     int64
+	MarketCode   string
+	Phase        string
+	Name         string
+	OddsScaled   int64
+	QuoteVersion int64
+	Amount       int64
 }
 
 const (
@@ -80,7 +109,17 @@ const (
 var placeBetTraceLockSlots = make(chan struct{}, 16)
 
 func New(db *sql.DB, walletService *wallet.Service) *Service {
-	return &Service{db: db, wallet: walletService, now: time.Now}
+	return &Service{
+		db: db, wallet: walletService, now: time.Now,
+		inplay: InplayConfig{StaleAfter: 90 * time.Second},
+	}
+}
+
+func (s *Service) ConfigureInplay(config InplayConfig) {
+	if config.StaleAfter < 10*time.Second {
+		config.StaleAfter = 90 * time.Second
+	}
+	s.inplay = config
 }
 
 func (s *Service) Home(
@@ -113,9 +152,7 @@ func (s *Service) Home(
 		tab = "today"
 	}
 	query := `
-		SELECT id,public_match_id,competition,competition_type,home_name,away_name,
-		       home_logo_url,away_logo_url,kickoff_at,bet_close_at,
-		       home_score,away_score,match_status,bet_status
+		SELECT ` + matchColumns + `
 		FROM sports_matches
 		WHERE match_status NOT IN ('FT','CANCELLED')
 		  AND EXISTS (
@@ -123,7 +160,7 @@ func (s *Service) Home(
 			  FROM sports_markets visible_market
 			  JOIN sports_market_options visible_option
 			    ON visible_option.market_id=visible_market.id
-			   AND visible_option.status=1
+			   AND visible_option.status IN (1,2)
 			   AND visible_option.odds_scaled>1000000
 			  WHERE visible_market.match_id=sports_matches.id
 			    AND visible_market.status=1
@@ -148,9 +185,10 @@ func (s *Service) Home(
 		return nil, err
 	}
 	defer rows.Close()
+	now := s.now()
 	matches := make([]map[string]any, 0, 32)
 	upcoming := make([]map[string]any, 0, 32)
-	matchIDs := make([]int64, 0, 32)
+	records := make(map[int64]matchRecord, 32)
 	formattedByID := make(map[int64]map[string]any)
 	competitionSet := make(map[string]struct{})
 	for rows.Next() {
@@ -158,9 +196,9 @@ func (s *Service) Home(
 		if scanErr != nil {
 			return nil, scanErr
 		}
-		formatted := formatMatch(match, s.now())
+		formatted := s.formatMatch(match, now)
 		matches = append(matches, formatted)
-		matchIDs = append(matchIDs, match.ID)
+		records[match.ID] = match
 		formattedByID[match.ID] = formatted
 		if !isLiveStatus(match.Status) {
 			upcoming = append(upcoming, formatted)
@@ -175,7 +213,7 @@ func (s *Service) Home(
 	if err = rows.Close(); err != nil {
 		return nil, err
 	}
-	marketPreviews, marketCounts, err := s.marketPreviews(ctx, matchIDs)
+	marketPreviews, marketCounts, err := s.marketPreviews(ctx, records, now)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +229,6 @@ func (s *Service) Home(
 	for key := range competitionSet {
 		competitions = append(competitions, map[string]any{"key": key, "name": key})
 	}
-	now := s.now()
 	return map[string]any{
 		"selected_tab": tab, "selected_date": selectedDate,
 		"selected_competition_type": competitionType,
@@ -205,7 +242,9 @@ func (s *Service) Home(
 			{"key": "upcoming", "name": "近期"},
 		},
 		"matches": matches, "upcoming": upcoming, "competitions": competitions,
-		"top_leagues": []any{}, "quick_stats": []any{}, "analysis": []any{},
+		"inplay_enabled":  boolNumber(s.inplay.Display),
+		"refresh_seconds": strconv.Itoa(s.refreshSeconds(tab)),
+		"top_leagues":     []any{}, "quick_stats": []any{}, "analysis": []any{},
 		"matches_title": "体育赛事", "quick_stats_title": "赛事数据",
 	}, nil
 }
@@ -218,13 +257,14 @@ func (s *Service) MatchDetail(ctx context.Context, rawMatchID string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	markets, err := s.markets(ctx, match.ID)
+	now := s.now()
+	markets, err := s.markets(ctx, match, now)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"match": formatMatch(match, s.now()), "markets": markets,
-		"server_time": strconv.FormatInt(s.now().Unix(), 10),
+		"match": s.formatMatch(match, now), "markets": markets,
+		"server_time": strconv.FormatInt(now.Unix(), 10),
 		"timezone":    "Asia/Shanghai", "timezone_offset": "28800",
 	}, nil
 }
@@ -241,7 +281,8 @@ func (s *Service) MatchMarkets(
 	if err != nil {
 		return nil, err
 	}
-	markets, err := s.markets(ctx, match.ID)
+	now := s.now()
+	markets, err := s.markets(ctx, match, now)
 	if err != nil {
 		return nil, err
 	}
@@ -253,17 +294,38 @@ func (s *Service) MatchMarkets(
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
+	if s.liveView(match) {
+		state := s.inplayState(match, now)
+		betOpen := state == inplayOpen && s.inplay.Betting
+		statusText := inplayStateText(state)
+		if state == inplayOpen && !s.inplay.Betting {
+			statusText = "滚球仅展示"
+		}
+		return map[string]any{
+			"match": s.formatMatch(match, now), "markets": markets,
+			"phase":       "live",
+			"bet_enabled": boolNumber(betOpen), "bet_open": boolNumber(betOpen),
+			"bet_status_text": statusText,
+			"inplay_state":    state,
+			"quote_time":      nullableUnix(match.LiveReceivedAt),
+			"refresh_seconds": strconv.Itoa(s.refreshSeconds("live")),
+			"coin":            strconv.FormatInt(balance.Available, 10),
+			"server_time":     strconv.FormatInt(now.Unix(), 10),
+			"timezone":        "Asia/Shanghai", "timezone_offset": "28800",
+		}, nil
+	}
 	betOpen := match.BetStatus == 1 && match.BetCloseAt.After(now) && !isFinishedStatus(match.Status)
 	betStatusText := "盘口关闭"
 	if betOpen {
 		betStatusText = "可投注"
 	}
 	return map[string]any{
-		"match": formatMatch(match, now), "markets": markets,
+		"match": s.formatMatch(match, now), "markets": markets,
+		"phase":       "prematch",
 		"bet_enabled": boolNumber(betOpen), "bet_open": boolNumber(betOpen),
 		"bet_status_text": betStatusText,
 		"close_countdown": strconv.FormatInt(max64(match.BetCloseAt.Unix()-now.Unix(), 0), 10),
+		"refresh_seconds": strconv.Itoa(s.refreshSeconds("today")),
 		"coin":            strconv.FormatInt(balance.Available, 10),
 		"server_time":     strconv.FormatInt(now.Unix(), 10),
 		"timezone":        "Asia/Shanghai", "timezone_offset": "28800",
@@ -296,17 +358,35 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	if match.BetStatus != 1 || !match.BetCloseAt.After(s.now()) || isFinishedStatus(match.Status) {
+	live := match.Status != "NS"
+	if live {
+		if err = s.liveBetGate(match, s.now()); err != nil {
+			return nil, err
+		}
+	} else if match.BetStatus != 1 || !match.BetCloseAt.After(s.now()) || isFinishedStatus(match.Status) {
 		return nil, &Error{Code: 1005, Message: "本场已封盘"}
+	}
+	wantPhase := "prematch"
+	if live {
+		wantPhase = "live"
 	}
 	options := make([]betOption, 0, len(inputs))
 	seen := make(map[int64]struct{}, len(inputs))
+	changed := make([]map[string]any, 0, len(inputs))
+	suspended := false
 	var totalBet int64
 	for _, input := range inputs {
 		optionID, optionErr := input.OptionID.Int64()
 		amount, amountErr := input.Amount.Int64()
 		if optionErr != nil || amountErr != nil || optionID < 1 || amount < 1 {
 			return nil, &Error{Code: 1006, Message: "下注项错误"}
+		}
+		var confirmedVersion int64
+		if strings.TrimSpace(input.QuoteVersion.String()) != "" {
+			confirmedVersion, err = input.QuoteVersion.Int64()
+			if err != nil || confirmedVersion < 0 {
+				return nil, &Error{Code: 1006, Message: "下注项错误"}
+			}
 		}
 		if _, exists := seen[optionID]; exists {
 			return nil, &Error{Code: 1006, Message: "下注项重复"}
@@ -316,22 +396,52 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 			return nil, &Error{Code: 1010, Message: "下注金额超过单次限制"}
 		}
 		var option betOption
+		var optionStatus int
 		err = tx.QueryRowContext(ctx, `
-			SELECT opt.id,market.id,market.market_code,opt.name,opt.odds_scaled
+			SELECT opt.id,market.id,market.market_code,market.phase,opt.name,
+			       opt.odds_scaled,opt.quote_version,opt.status
 			FROM sports_market_options opt
 			JOIN sports_markets market ON market.id=opt.market_id AND market.status=1
-			WHERE opt.id=? AND opt.status=1 AND market.match_id=?`,
+			WHERE opt.id=? AND opt.status IN (1,2) AND market.match_id=?`,
 			optionID, match.ID,
-		).Scan(&option.ID, &option.MarketID, &option.MarketCode, &option.Name, &option.OddsScaled)
-		if errors.Is(err, sql.ErrNoRows) {
+		).Scan(
+			&option.ID, &option.MarketID, &option.MarketCode, &option.Phase, &option.Name,
+			&option.OddsScaled, &option.QuoteVersion, &optionStatus,
+		)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && option.Phase != wantPhase {
 			return nil, &Error{Code: 1007, Message: "盘口选项不存在"}
 		}
 		if err != nil {
 			return nil, err
 		}
+		if optionStatus != 1 {
+			if !live {
+				return nil, &Error{Code: 1007, Message: "盘口选项不存在"}
+			}
+			suspended = true
+		}
+		// An in-play price is only accepted for the exact quote the user
+		// confirmed. Clients that do not send a version (older builds) can
+		// never be filled at a price they have not seen.
+		if (live && confirmedVersion != option.QuoteVersion) ||
+			(!live && confirmedVersion > 0 && confirmedVersion != option.QuoteVersion) {
+			changed = append(changed, quoteSnapshot(option, optionStatus))
+		}
 		option.Amount = amount
 		totalBet += amount
 		options = append(options, option)
+	}
+	if suspended {
+		return nil, &Error{
+			Code: errCodeQuoteSuspended, Message: "盘口暂停，请稍后重试",
+			Data: map[string]any{"options": changed},
+		}
+	}
+	if len(changed) > 0 {
+		return nil, &Error{
+			Code: errCodeQuoteChanged, Message: "赔率已变化，请确认新赔率",
+			Data: map[string]any{"options": changed},
+		}
 	}
 	if totalBet < match.MinBet {
 		return nil, &Error{Code: 1009, Message: "下注金额低于最低限制"}
@@ -400,24 +510,28 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 		return failAfterHold(err)
 	}
 	defer insertTx.Rollback() //nolint:errcheck
-	var currentBetStatus, currentSettleStatus int
-	var currentMatchStatus string
-	var currentBetCloseAt time.Time
-	var currentMinBet, currentMaxBet int64
 	// Keep the catalog rows stable until the order commits. The API only reads them.
-	if err = insertTx.QueryRowContext(ctx, `
-		SELECT bet_status,settle_status,match_status,bet_close_at,min_bet,max_bet
+	current, err := scanMatch(insertTx.QueryRowContext(ctx, `
+		SELECT `+matchColumns+`
 		FROM sports_matches WHERE id=? FOR SHARE`,
 		match.ID,
-	).Scan(
-		&currentBetStatus, &currentSettleStatus, &currentMatchStatus, &currentBetCloseAt,
-		&currentMinBet, &currentMaxBet,
-	); err != nil {
+	))
+	if err != nil {
 		_ = insertTx.Rollback()
 		return failAfterHold(err)
 	}
-	if currentBetStatus != 1 || currentSettleStatus != 0 ||
-		!currentBetCloseAt.After(s.now()) || isFinishedStatus(currentMatchStatus) {
+	currentMinBet, currentMaxBet := current.MinBet, current.MaxBet
+	if live {
+		if current.Status == "NS" {
+			_ = insertTx.Rollback()
+			return failAfterHold(&Error{Code: 1005, Message: "本场已封盘"})
+		}
+		if gateErr := s.liveBetGate(current, s.now()); gateErr != nil {
+			_ = insertTx.Rollback()
+			return failAfterHold(gateErr)
+		}
+	} else if current.BetStatus != 1 || current.SettleStatus != 0 || current.Status != "NS" ||
+		!current.BetCloseAt.After(s.now()) || isFinishedStatus(current.Status) {
 		_ = insertTx.Rollback()
 		return failAfterHold(&Error{Code: 1005, Message: "本场已封盘"})
 	}
@@ -429,26 +543,66 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 		_ = insertTx.Rollback()
 		return failAfterHold(&Error{Code: 1010, Message: "下注金额超过单次限制"})
 	}
+	changed = changed[:0]
+	suspended = false
 	for _, option := range options {
 		var marketStatus, optionStatus int
-		var currentOdds int64
+		var currentOdds, currentVersion int64
+		var currentPhase string
 		if err = insertTx.QueryRowContext(ctx, `
-			SELECT market.status,market_option.status,market_option.odds_scaled
+			SELECT market.status,market.phase,market_option.status,
+			       market_option.odds_scaled,market_option.quote_version
 			FROM sports_market_options market_option
 			JOIN sports_markets market ON market.id=market_option.market_id
 			WHERE market_option.id=? AND market.id=? AND market.match_id=?
 			FOR SHARE`,
 			option.ID, option.MarketID, match.ID,
-		).Scan(&marketStatus, &optionStatus, &currentOdds); err != nil {
+		).Scan(&marketStatus, &currentPhase, &optionStatus, &currentOdds, &currentVersion); err != nil {
 			_ = insertTx.Rollback()
 			if errors.Is(err, sql.ErrNoRows) {
 				return failAfterHold(&Error{Code: 1007, Message: "盘口选项已失效"})
 			}
 			return failAfterHold(err)
 		}
-		if marketStatus != 1 || optionStatus != 1 || currentOdds != option.OddsScaled {
+		if marketStatus != 1 || currentPhase != option.Phase || optionStatus == 0 {
 			_ = insertTx.Rollback()
 			return failAfterHold(&Error{Code: 1007, Message: "盘口已变化，请重新下注"})
+		}
+		if !live && (optionStatus != 1 || currentOdds != option.OddsScaled) {
+			_ = insertTx.Rollback()
+			return failAfterHold(&Error{Code: 1007, Message: "盘口已变化，请重新下注"})
+		}
+		if live {
+			latest := option
+			latest.OddsScaled, latest.QuoteVersion = currentOdds, currentVersion
+			if optionStatus != 1 {
+				suspended = true
+				changed = append(changed, quoteSnapshot(latest, optionStatus))
+			} else if currentVersion != option.QuoteVersion || currentOdds != option.OddsScaled {
+				changed = append(changed, quoteSnapshot(latest, optionStatus))
+			}
+		}
+	}
+	if suspended {
+		_ = insertTx.Rollback()
+		return failAfterHold(&Error{
+			Code: errCodeQuoteSuspended, Message: "盘口暂停，请稍后重试",
+			Data: map[string]any{"options": changed},
+		})
+	}
+	if len(changed) > 0 {
+		_ = insertTx.Rollback()
+		return failAfterHold(&Error{
+			Code: errCodeQuoteChanged, Message: "赔率已变化，请确认新赔率",
+			Data: map[string]any{"options": changed},
+		})
+	}
+	matchScore := ""
+	var matchElapsed any
+	if live {
+		matchScore = strconv.Itoa(current.HomeScore) + ":" + strconv.Itoa(current.AwayScore)
+		if current.LiveElapsed.Valid {
+			matchElapsed = current.LiveElapsed.Int64
 		}
 	}
 	result, err := insertTx.ExecContext(ctx, `
@@ -470,9 +624,11 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 	for _, option := range options {
 		if _, err = insertTx.ExecContext(ctx, `
 			INSERT INTO sports_bet_items
-				(order_id,market_id,option_id,bet_amount,odds_scaled,payout_amount,result)
-			VALUES(?,?,?,?,?,0,0)`,
-			orderID, option.MarketID, option.ID, option.Amount, option.OddsScaled,
+				(order_id,market_id,option_id,phase,bet_amount,odds_scaled,quote_version,
+				 match_score,match_elapsed,payout_amount,result)
+			VALUES(?,?,?,?,?,?,?,?,?,0,0)`,
+			orderID, option.MarketID, option.ID, option.Phase, option.Amount,
+			option.OddsScaled, option.QuoteVersion, matchScore, matchElapsed,
 		); err != nil {
 			_ = insertTx.Rollback()
 			return failAfterHold(err)
@@ -697,7 +853,17 @@ type matchRecord struct {
 	BetStatus       int
 	MinBet          int64
 	MaxBet          int64
+	SettleStatus    int
+	LivePeriod      string
+	LiveElapsed     sql.NullInt64
+	LiveFeedState   int
+	LiveReceivedAt  sql.NullTime
 }
+
+const matchColumns = `id,public_match_id,competition,competition_type,home_name,away_name,
+	home_logo_url,away_logo_url,kickoff_at,bet_close_at,
+	home_score,away_score,match_status,bet_status,min_bet,max_bet,settle_status,
+	live_period,live_elapsed,live_feed_state,live_quote_received_at`
 
 type scanner interface {
 	Scan(...any) error
@@ -709,7 +875,8 @@ func scanMatch(row scanner) (matchRecord, error) {
 		&result.ID, &result.PublicID, &result.Competition, &result.CompetitionType,
 		&result.HomeName, &result.AwayName, &result.HomeLogo, &result.AwayLogo,
 		&result.KickoffAt, &result.BetCloseAt, &result.HomeScore, &result.AwayScore,
-		&result.Status, &result.BetStatus,
+		&result.Status, &result.BetStatus, &result.MinBet, &result.MaxBet, &result.SettleStatus,
+		&result.LivePeriod, &result.LiveElapsed, &result.LiveFeedState, &result.LiveReceivedAt,
 	)
 	return result, err
 }
@@ -717,15 +884,13 @@ func scanMatch(row scanner) (matchRecord, error) {
 func (s *Service) match(ctx context.Context, rawMatchID string) (matchRecord, error) {
 	rawMatchID = strings.TrimSpace(rawMatchID)
 	query := `
-		SELECT id,public_match_id,competition,competition_type,home_name,away_name,
-		       home_logo_url,away_logo_url,kickoff_at,bet_close_at,
-		       home_score,away_score,match_status,bet_status
+		SELECT ` + matchColumns + `
 		FROM sports_matches WHERE EXISTS (
 			SELECT 1
 			FROM sports_markets visible_market
 			JOIN sports_market_options visible_option
 			  ON visible_option.market_id=visible_market.id
-			 AND visible_option.status=1
+			 AND visible_option.status IN (1,2)
 			 AND visible_option.odds_scaled>1000000
 			WHERE visible_market.match_id=sports_matches.id
 			  AND visible_market.status=1
@@ -738,36 +903,39 @@ func (s *Service) match(ctx context.Context, rawMatchID string) (matchRecord, er
 
 func matchForShare(ctx context.Context, tx *sql.Tx, rawMatchID string) (matchRecord, error) {
 	rawMatchID = strings.TrimSpace(rawMatchID)
-	query := `
-		SELECT id,public_match_id,competition,competition_type,home_name,away_name,
-		       home_logo_url,away_logo_url,kickoff_at,bet_close_at,
-		       home_score,away_score,match_status,bet_status,min_bet,max_bet
-		FROM sports_matches WHERE `
-	var row *sql.Row
+	query := `SELECT ` + matchColumns + ` FROM sports_matches WHERE `
 	if numericID, err := strconv.ParseInt(rawMatchID, 10, 64); err == nil && numericID > 0 {
-		row = tx.QueryRowContext(ctx, query+"id=? FOR SHARE", numericID)
-	} else {
-		row = tx.QueryRowContext(ctx, query+"public_match_id=? FOR SHARE", rawMatchID)
+		return scanMatch(tx.QueryRowContext(ctx, query+"id=? FOR SHARE", numericID))
 	}
-	var result matchRecord
-	err := row.Scan(
-		&result.ID, &result.PublicID, &result.Competition, &result.CompetitionType,
-		&result.HomeName, &result.AwayName, &result.HomeLogo, &result.AwayLogo,
-		&result.KickoffAt, &result.BetCloseAt, &result.HomeScore, &result.AwayScore,
-		&result.Status, &result.BetStatus, &result.MinBet, &result.MaxBet,
-	)
-	return result, err
+	return scanMatch(tx.QueryRowContext(ctx, query+"public_match_id=? FOR SHARE", rawMatchID))
 }
 
-func (s *Service) markets(ctx context.Context, matchID int64) ([]map[string]any, error) {
+// liveView reports whether a match is shown with its in-play markets. Started
+// matches keep showing their closed pre-match markets while in-play display
+// is switched off.
+func (s *Service) liveView(match matchRecord) bool {
+	return s.inplay.Display && match.Status != "NS"
+}
+
+func (s *Service) markets(
+	ctx context.Context,
+	match matchRecord,
+	now time.Time,
+) ([]map[string]any, error) {
+	phase := "prematch"
+	state := ""
+	if s.liveView(match) {
+		phase = "live"
+		state = s.inplayState(match, now)
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT market.id,market.market_code,market.name,market.settlement_rule,
-		       opt.id,opt.option_code,opt.name,opt.odds_scaled
+		       opt.id,opt.option_code,opt.name,opt.odds_scaled,opt.quote_version,opt.status
 		FROM sports_markets market
-		JOIN sports_market_options opt ON opt.market_id=market.id AND opt.status=1
-		WHERE market.match_id=? AND market.status=1
+		JOIN sports_market_options opt ON opt.market_id=market.id AND opt.status IN (1,2)
+		WHERE market.match_id=? AND market.status=1 AND market.phase=?
 		ORDER BY market.sort_order DESC,market.id,opt.id`,
-		matchID,
+		match.ID, phase,
 	)
 	if err != nil {
 		return nil, err
@@ -776,13 +944,17 @@ func (s *Service) markets(ctx context.Context, matchID int64) ([]map[string]any,
 	items := make([]map[string]any, 0, 8)
 	indexes := make(map[int64]int)
 	for rows.Next() {
-		var marketID, optionID, oddsScaled int64
+		var marketID, optionID, oddsScaled, quoteVersion int64
+		var optionStatus int
 		var marketCode, marketName, rule, optionCode, optionName string
 		if err = rows.Scan(
 			&marketID, &marketCode, &marketName, &rule,
-			&optionID, &optionCode, &optionName, &oddsScaled,
+			&optionID, &optionCode, &optionName, &oddsScaled, &quoteVersion, &optionStatus,
 		); err != nil {
 			return nil, err
+		}
+		if phase == "prematch" && optionStatus != 1 {
+			continue
 		}
 		index, exists := indexes[marketID]
 		if !exists {
@@ -790,68 +962,105 @@ func (s *Service) markets(ctx context.Context, matchID int64) ([]map[string]any,
 			indexes[marketID] = index
 			items = append(items, map[string]any{
 				"id": strconv.FormatInt(marketID, 10), "market_code": marketCode,
-				"market_name": marketName, "market_rule": rule,
+				"market_name": marketName, "market_rule": rule, "phase": phase,
 				"options": []map[string]any{},
 			})
 		}
 		options := items[index]["options"].([]map[string]any)
-		items[index]["options"] = append(options, map[string]any{
-			"id": strconv.FormatInt(optionID, 10), "option_code": optionCode,
-			"option_name": optionName, "odds": formatOdds(oddsScaled),
-			"odds_scaled": oddsScaled,
-		})
+		items[index]["options"] = append(options, formatOption(
+			optionID, optionCode, optionName, oddsScaled, quoteVersion,
+			phase == "live" && (optionStatus != 1 || state != inplayOpen),
+		))
 	}
 	return items, rows.Err()
 }
 
+func formatOption(
+	id int64,
+	code string,
+	name string,
+	oddsScaled int64,
+	quoteVersion int64,
+	suspended bool,
+) map[string]any {
+	odds := ""
+	if oddsScaled > 1_000_000 {
+		odds = formatOdds(oddsScaled)
+	}
+	return map[string]any{
+		"id": strconv.FormatInt(id, 10), "option_code": code,
+		"option_name": name, "odds": odds, "odds_scaled": oddsScaled,
+		"quote_version": strconv.FormatInt(quoteVersion, 10),
+		"suspended":     boolNumber(suspended),
+	}
+}
+
+func quoteSnapshot(option betOption, status int) map[string]any {
+	snapshot := formatOption(
+		option.ID, "", option.Name, option.OddsScaled, option.QuoteVersion, status != 1,
+	)
+	snapshot["market_id"] = strconv.FormatInt(option.MarketID, 10)
+	snapshot["market_code"] = option.MarketCode
+	delete(snapshot, "option_code")
+	return snapshot
+}
+
 func (s *Service) marketPreviews(
 	ctx context.Context,
-	matchIDs []int64,
+	records map[int64]matchRecord,
+	now time.Time,
 ) (map[int64][]map[string]any, map[int64]int, error) {
-	previews := make(map[int64][]map[string]any, len(matchIDs))
-	counts := make(map[int64]int, len(matchIDs))
-	if len(matchIDs) == 0 {
+	previews := make(map[int64][]map[string]any, len(records))
+	counts := make(map[int64]int, len(records))
+	if len(records) == 0 {
 		return previews, counts, nil
 	}
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(matchIDs)), ",")
-	args := make([]any, 0, len(matchIDs))
-	for _, matchID := range matchIDs {
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(records)), ",")
+	args := make([]any, 0, len(records))
+	for matchID := range records {
 		args = append(args, matchID)
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT market.match_id,market.id,market.market_code,market.name,market.settlement_rule,
-		       option_item.id,option_item.option_code,option_item.name,option_item.odds_scaled,
-		       totals.market_count
+		SELECT market.match_id,market.phase,market.id,market.market_code,market.name,
+		       market.settlement_rule,option_item.id,option_item.option_code,option_item.name,
+		       option_item.odds_scaled,option_item.quote_version,option_item.status
 		FROM sports_markets market
 		JOIN sports_market_options option_item
-		  ON option_item.market_id=market.id AND option_item.status=1
-		JOIN (
-			SELECT match_id,COUNT(*) AS market_count
-			FROM sports_markets
-			WHERE status=1 AND match_id IN (`+placeholders+`)
-			GROUP BY match_id
-		) totals ON totals.match_id=market.match_id
+		  ON option_item.market_id=market.id AND option_item.status IN (1,2)
 		WHERE market.status=1 AND market.match_id IN (`+placeholders+`)
-		ORDER BY market.match_id,(market.market_code='MATCH_RESULT') DESC,
+		ORDER BY market.match_id,
+		         (market.market_code IN ('MATCH_RESULT','LIVE_MATCH_RESULT')) DESC,
 		         market.sort_order DESC,market.id,option_item.id`,
-		append(args, args...)...,
+		args...,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
-	selectedMarket := make(map[int64]int64, len(matchIDs))
+	selectedMarket := make(map[int64]int64, len(records))
+	countedMarkets := make(map[int64]struct{}, len(records)*4)
 	for rows.Next() {
-		var matchID, marketID, optionID, oddsScaled int64
-		var marketCount int
-		var marketCode, marketName, rule, optionCode, optionName string
+		var matchID, marketID, optionID, oddsScaled, quoteVersion int64
+		var optionStatus int
+		var phase, marketCode, marketName, rule, optionCode, optionName string
 		if err = rows.Scan(
-			&matchID, &marketID, &marketCode, &marketName, &rule,
-			&optionID, &optionCode, &optionName, &oddsScaled, &marketCount,
+			&matchID, &phase, &marketID, &marketCode, &marketName, &rule,
+			&optionID, &optionCode, &optionName, &oddsScaled, &quoteVersion, &optionStatus,
 		); err != nil {
 			return nil, nil, err
 		}
-		counts[matchID] = marketCount
+		match := records[matchID]
+		wantPhase, state := "prematch", ""
+		if s.liveView(match) {
+			wantPhase, state = "live", s.inplayState(match, now)
+		}
+		if phase != wantPhase || (phase == "prematch" && optionStatus != 1) {
+			continue
+		}
+		if _, counted := countedMarkets[marketID]; !counted {
+			countedMarkets[marketID] = struct{}{}
+			counts[matchID]++
+		}
 		if existing, ok := selectedMarket[matchID]; ok && existing != marketID {
 			continue
 		}
@@ -859,7 +1068,7 @@ func (s *Service) marketPreviews(
 			selectedMarket[matchID] = marketID
 			previews[matchID] = []map[string]any{{
 				"id": strconv.FormatInt(marketID, 10), "market_code": marketCode,
-				"market_name": marketName, "market_rule": rule,
+				"market_name": marketName, "market_rule": rule, "phase": phase,
 				"options": []map[string]any{},
 			}}
 		}
@@ -868,11 +1077,10 @@ func (s *Service) marketPreviews(
 		if len(options) >= 3 {
 			continue
 		}
-		market["options"] = append(options, map[string]any{
-			"id": strconv.FormatInt(optionID, 10), "option_code": optionCode,
-			"option_name": optionName, "odds": formatOdds(oddsScaled),
-			"odds_scaled": oddsScaled,
-		})
+		market["options"] = append(options, formatOption(
+			optionID, optionCode, optionName, oddsScaled, quoteVersion,
+			phase == "live" && (optionStatus != 1 || state != inplayOpen),
+		))
 	}
 	return previews, counts, rows.Err()
 }
@@ -912,8 +1120,9 @@ func (s *Service) orderByID(ctx context.Context, orderID int64) (map[string]any,
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT item.id,item.market_id,market.market_code,item.option_id,opt.name,
-		       item.odds_scaled,item.bet_amount,item.payout_amount,item.result
+		SELECT item.id,item.market_id,market.market_code,market.name,item.option_id,opt.name,
+		       item.odds_scaled,item.bet_amount,item.payout_amount,item.result,
+		       item.phase,item.match_score,item.match_elapsed
 		FROM sports_bet_items item
 		JOIN sports_markets market ON market.id=item.market_id
 		JOIN sports_market_options opt ON opt.id=item.option_id
@@ -927,26 +1136,38 @@ func (s *Service) orderByID(ctx context.Context, orderID int64) (map[string]any,
 	items := make([]map[string]any, 0, 4)
 	firstBetName := ""
 	firstOdds := ""
+	firstPhase := "prematch"
 	for rows.Next() {
 		var itemID, marketID, optionID, oddsScaled, amount, payout int64
-		var marketCode, optionName string
+		var marketCode, marketName, optionName, phase, matchScore string
+		var matchElapsed sql.NullInt64
 		var result int
 		if err = rows.Scan(
-			&itemID, &marketID, &marketCode, &optionID, &optionName,
-			&oddsScaled, &amount, &payout, &result,
+			&itemID, &marketID, &marketCode, &marketName, &optionID, &optionName,
+			&oddsScaled, &amount, &payout, &result, &phase, &matchScore, &matchElapsed,
 		); err != nil {
 			return nil, err
 		}
 		if firstBetName == "" {
 			firstBetName = optionName
 			firstOdds = formatOdds(oddsScaled)
+			firstPhase = phase
+			if phase == "live" {
+				firstBetName = marketName + " " + optionName
+			}
+		}
+		elapsedText := ""
+		if matchElapsed.Valid {
+			elapsedText = strconv.FormatInt(matchElapsed.Int64, 10)
 		}
 		items = append(items, map[string]any{
 			"id":        strconv.FormatInt(itemID, 10),
 			"market_id": strconv.FormatInt(marketID, 10), "market_code": marketCode,
-			"option_id": strconv.FormatInt(optionID, 10), "option_name": optionName,
+			"market_name": marketName,
+			"option_id":   strconv.FormatInt(optionID, 10), "option_name": optionName,
 			"odds": formatOdds(oddsScaled), "bet_amount": strconv.FormatInt(amount, 10),
 			"payout_amount": strconv.FormatInt(payout, 10), "result": strconv.Itoa(result),
+			"phase": phase, "bet_score": matchScore, "bet_minute": elapsedText,
 		})
 	}
 	netAmount := int64(0)
@@ -959,7 +1180,7 @@ func (s *Service) orderByID(ctx context.Context, orderID int64) (map[string]any,
 		"match_id": strconv.FormatInt(matchID, 10), "public_match_id": publicMatchID,
 		"match_name": homeName + " VS " + awayName,
 		"home_name":  homeName, "away_name": awayName,
-		"bet_name": firstBetName, "odds": firstOdds,
+		"bet_name": firstBetName, "odds": firstOdds, "phase": firstPhase,
 		"money": strconv.FormatInt(totalBet, 10), "bet_money": strconv.FormatInt(totalBet, 10),
 		"win_money":    strconv.FormatInt(totalPayout, 10),
 		"total_bet":    strconv.FormatInt(totalBet, 10),
@@ -969,6 +1190,26 @@ func (s *Service) orderByID(ctx context.Context, orderID int64) (map[string]any,
 		"addtime":     strconv.FormatInt(createdAt.Unix(), 10),
 		"settle_time": nullableUnix(settledAt), "items": items,
 	}, rows.Err()
+}
+
+func (s *Service) formatMatch(match matchRecord, now time.Time) map[string]any {
+	formatted := formatMatch(match, now)
+	if match.LivePeriod != "" && match.Status != "NS" {
+		formatted["live_period"] = match.LivePeriod
+		if text := periodText(match.LivePeriod); text != "" && isLiveStatus(match.Status) {
+			formatted["status_text"] = text
+		}
+	}
+	if match.LiveElapsed.Valid && isLiveStatus(match.Status) {
+		formatted["live_minute"] = strconv.FormatInt(match.LiveElapsed.Int64, 10)
+	}
+	if s.liveView(match) {
+		state := s.inplayState(match, now)
+		formatted["inplay_state"] = state
+		formatted["inplay_state_text"] = inplayStateText(state)
+		formatted["bet_status_text"] = inplayStateText(state)
+	}
+	return formatted
 }
 
 func formatMatch(match matchRecord, now time.Time) map[string]any {
@@ -1113,4 +1354,96 @@ func max64(left, right int64) int64 {
 		return left
 	}
 	return right
+}
+
+const (
+	inplayOpen      = "open"
+	inplaySuspended = "suspended"
+	inplayStale     = "stale"
+	inplayClosed    = "closed"
+)
+
+// inplayState decides whether in-play quotes of a started match may be used.
+// Only regular-time play (first half, half-time, second half) opens; extra
+// time, penalties and finished matches stay closed even if the upstream feed
+// still returns prices. A snapshot older than StaleAfter closes automatically.
+func (s *Service) inplayState(match matchRecord, now time.Time) string {
+	if match.SettleStatus != 0 || isFinishedStatus(match.Status) || match.Status == "NS" {
+		return inplayClosed
+	}
+	switch match.LivePeriod {
+	case "SUSP", "INT":
+		return inplaySuspended
+	case "1H", "HT", "2H":
+	default:
+		return inplayClosed
+	}
+	switch match.LiveFeedState {
+	case 1:
+	case 2, 3:
+		return inplaySuspended
+	default:
+		return inplayClosed
+	}
+	if !match.LiveReceivedAt.Valid || now.Sub(match.LiveReceivedAt.Time) > s.inplay.StaleAfter {
+		return inplayStale
+	}
+	return inplayOpen
+}
+
+func inplayStateText(state string) string {
+	switch state {
+	case inplayOpen:
+		return "滚球中"
+	case inplaySuspended:
+		return "暂停"
+	case inplayStale:
+		return "更新中"
+	default:
+		return "已封盘"
+	}
+}
+
+func (s *Service) liveBetGate(match matchRecord, now time.Time) error {
+	if !s.inplay.Display || !s.inplay.Betting {
+		return &Error{Code: 1005, Message: "本场已封盘"}
+	}
+	switch s.inplayState(match, now) {
+	case inplayOpen:
+		return nil
+	case inplaySuspended, inplayStale:
+		return &Error{Code: errCodeQuoteSuspended, Message: "盘口暂停，请稍后重试"}
+	default:
+		return &Error{Code: 1005, Message: "本场已封盘"}
+	}
+}
+
+// refreshSeconds tells visible clients how often to poll. All clients read
+// the same server snapshot; this never multiplies upstream requests.
+func (s *Service) refreshSeconds(tab string) int {
+	if s.inplay.Display && tab == "live" {
+		return 10
+	}
+	return 60
+}
+
+func periodText(period string) string {
+	switch period {
+	case "1H":
+		return "上半场"
+	case "HT":
+		return "中场"
+	case "2H":
+		return "下半场"
+	case "ET":
+		return "加时赛"
+	case "BT":
+		return "加时休息"
+	case "P":
+		return "点球大战"
+	case "SUSP", "INT":
+		return "比赛中断"
+	default:
+		return ""
+	}
 }

@@ -36,6 +36,8 @@ func main() {
 		LiveInterval:    cfg.SportsLiveInterval,
 		CatalogInterval: cfg.SportsCatalogInterval,
 		OddsInterval:    cfg.SportsOddsInterval,
+		InplayEnabled:   cfg.SportsInplay.SyncEnabled,
+		InplayInterval:  cfg.SportsInplay.Interval,
 	})
 	if cfg.SportsAPIKey == "" {
 		logger.Warn("sports upstream sync disabled: V2_SPORTS_API_KEY is not configured")

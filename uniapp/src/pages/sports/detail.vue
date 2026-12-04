@@ -8,6 +8,7 @@
           <text class="league">{{ textOf(match, ["competition", "league_name"], t("commerce.sportsDetail.sportsEvent")) }}</text>
           <view v-if="match.status_text" class="match-status" :class="{ live: Number(match.is_live) === 1 }">
             <view class="status-dot" /><text>{{ match.status_text }}</text>
+            <text v-if="match.live_minute" class="live-minute">{{ match.live_minute }}'</text>
           </view>
         </view>
         <view class="matchup">
@@ -25,7 +26,11 @@
           </view>
         </view>
         <view class="scoreboard-foot">
-          <view v-if="betOpen" class="close-time">
+          <view v-if="isLive" class="close-time" role="status">
+            <text class="inplay-badge">{{ t("commerce.sportsDetail.inplay") }}</text>
+            <text :class="{ countdown: betOpen }">{{ liveStateText }}</text>
+          </view>
+          <view v-else-if="betOpen" class="close-time">
             <view class="clock-icon" aria-hidden="true" />
             <text>{{ t("commerce.sportsDetail.untilClose") }}</text><text class="countdown">{{ countdownText }}</text>
           </view>
@@ -46,16 +51,20 @@
           </button>
           <view v-if="!collapsed.has(marketKey(market))" class="option-grid" :class="gridClass(market)">
             <button v-for="option in market.options" :key="String(option.id || option.option_code)"
-              :id="'sports-option-' + option.id" class="option" :tabindex="betOpen && option.id ? 0 : -1" :class="{ active: selectedOption && String(selectedOption.id) === String(option.id) }"
-              :disabled="!betOpen || !option.id" :aria-pressed="!!selectedOption && String(selectedOption.id) === String(option.id)"
+              :id="'sports-option-' + option.id" class="option" :tabindex="optionSelectable(option) ? 0 : -1"
+              :class="{ active: selectedOption && String(selectedOption.id) === String(option.id), suspended: isSuspended(option) }"
+              :disabled="!optionSelectable(option)" :aria-pressed="!!selectedOption && String(selectedOption.id) === String(option.id)"
               @tap="selectOption(option, market)">
               <text class="option-name">{{ option.option_name || option.option_code || t("commerce.common.betOption") }}</text>
-              <text class="odds">{{ option.odds || "–" }}</text>
+              <text class="odds">{{ isSuspended(option) ? t("commerce.sportsDetail.suspended") : option.odds || "–" }}</text>
             </button>
           </view>
         </view>
       </view>
-      <view v-else class="empty-card"><text>{{ t("commerce.sportsDetail.noMarkets") }}</text></view>
+      <view v-else class="empty-card">
+        <text>{{ isLive ? t("commerce.sportsDetail.noLiveMarkets") : t("commerce.sportsDetail.noMarkets") }}</text>
+        <text v-if="isLive" class="empty-hint">{{ t("commerce.sportsDetail.noLiveMarketsDescription") }}</text>
+      </view>
     </view>
     <view v-else-if="loading" class="loading-card" role="status">
       <text>{{ t("commerce.sportsDetail.loadingMarkets") }}</text>
@@ -75,8 +84,15 @@
             <text class="selection-name">{{ selectedOption.option_name || selectedOption.option_code }}</text>
             <text v-if="match.home_name && match.away_name" class="selection-match">{{ match.home_name }} · {{ match.away_name }}</text>
           </view>
-          <view class="selected-odds"><text>{{ t("commerce.common.odds") }}</text><text class="price">{{ selectedOption.odds || "–" }}</text></view>
+          <view class="selected-odds">
+            <text>{{ t("commerce.common.odds") }}</text>
+            <text v-if="priceChanged && confirmedQuote?.odds" class="old-price">{{ t("commerce.sportsDetail.previousOdds").replace("{odds}", confirmedQuote.odds) }}</text>
+            <text class="price" :class="{ changed: priceChanged }">{{ selectedSuspended ? t("commerce.sportsDetail.suspended") : selectedOption.odds || "–" }}</text>
+          </view>
           <button id="sports-sheet-dismiss" class="dismiss" tabindex="0" :aria-label="t('misc.common.cancel')" :disabled="submitting" @tap="dismissSelection"><view class="cross" aria-hidden="true" /></button>
+        </view>
+        <view v-if="priceChanged || selectedSuspended" class="quote-notice" role="alert">
+          <text>{{ selectedSuspended ? t("commerce.sportsDetail.marketSuspended") : t("commerce.sportsDetail.quoteChanged") }}</text>
         </view>
         <view class="amount-labels">
           <text class="amount-label">{{ t("commerce.common.betAmount") }}</text>
@@ -94,7 +110,7 @@
             @tap="selectPreset(preset)">{{ preset }}</button>
         </view>
         <button class="submit-button" tabindex="0" :disabled="!canSubmit" @tap="submit">
-          {{ submitting ? t("commerce.common.submitting") : betOpen ? t("commerce.sportsDetail.confirmBet") : t("commerce.sportsDetail.marketClosed") }}
+          {{ submitButtonText }}
         </button>
       </view>
     </view>
@@ -103,9 +119,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { onBackPress, onLoad, onPullDownRefresh, onUnload } from "@dcloudio/uni-app";
+import { onBackPress, onHide, onLoad, onPullDownRefresh, onShow, onUnload } from "@dcloudio/uni-app";
 import SafeImage from "@/components/SafeImage.vue";
-import { getSportsBetMarkets, submitSportsBet } from "@/api/services";
+import { ApiError } from "@/api/client";
+import { getSportsBetMarkets, newSportsBetTraceId, submitSportsBet } from "@/api/services";
 import type {
   SportsMarket,
   SportsMarketBundle,
@@ -128,7 +145,15 @@ const loadError = ref("");
 const collapsed = ref(new Set<string>());
 const submitting = ref(false);
 const remainingSeconds = ref(0);
+/** The quote the user saw when choosing the option or last accepting a change. */
+const confirmedQuote = ref<{ optionId: string; version: string; odds: string }>();
 let timer: ReturnType<typeof setInterval> | undefined;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let pageVisible = false;
+/** One confirmation keeps one trace id, so retries never create a second order. */
+let pendingTrace: { key: string; id: string } | undefined;
+const QUOTE_CHANGED = 1013;
+const QUOTE_SUSPENDED = 1014;
 
 const match = computed<SportsMatch>(() => bundle.value?.match || {});
 const markets = computed(() => bundle.value?.markets || []);
@@ -136,8 +161,32 @@ const betOpen = computed(() => {
   const value = bundle.value?.bet_open ?? bundle.value?.bet_enabled;
   return Number(value) === 1 && (bundle.value?.close_countdown == null || remainingSeconds.value > 0);
 });
+const isLive = computed(() => bundle.value?.phase === "live");
+const liveStateText = computed(() => {
+  if (betOpen.value) return String(bundle.value?.bet_status_text || t("commerce.sportsDetail.inplay"));
+  switch (bundle.value?.inplay_state) {
+    case "suspended": return t("commerce.sportsDetail.marketSuspended");
+    case "stale": return t("commerce.sportsDetail.updating");
+    case "open": return t("commerce.sportsDetail.displayOnly");
+    default: return t("commerce.sportsDetail.liveClosed");
+  }
+});
+const selectedSuspended = computed(() => isSuspended(selectedOption.value));
+const priceChanged = computed(() => {
+  const option = selectedOption.value;
+  const quote = confirmedQuote.value;
+  if (!option || !quote) return false;
+  return String(option.quote_version ?? "") !== quote.version || String(option.odds ?? "") !== quote.odds;
+});
 const canSubmit = computed(() => !!selectedOption.value?.id && betOpen.value && !submitting.value &&
-  Number.isSafeInteger(Number(amount.value)) && Number(amount.value) > 0);
+  !selectedSuspended.value && Number.isSafeInteger(Number(amount.value)) && Number(amount.value) > 0);
+const submitButtonText = computed(() => {
+  if (submitting.value) return t("commerce.common.submitting");
+  if (!betOpen.value) return isLive.value ? liveStateText.value : t("commerce.sportsDetail.marketClosed");
+  if (selectedSuspended.value) return t("commerce.sportsDetail.marketSuspended");
+  if (priceChanged.value) return t("commerce.sportsDetail.acceptNewOdds");
+  return t("commerce.sportsDetail.confirmBet");
+});
 const scoreText = computed(() => {
   const started = match.value.has_started === 1 || match.value.has_started === "1";
   if (!started) {
@@ -169,6 +218,22 @@ function textOf(source: Record<string, unknown>, keys: string[], fallback = "") 
     }
   }
   return fallback;
+}
+
+function isSuspended(option?: SportsMarketOption) {
+  return Number(option?.suspended) === 1;
+}
+
+function optionSelectable(option: SportsMarketOption) {
+  return betOpen.value && !!option.id && !isSuspended(option);
+}
+
+function rememberQuote(option: SportsMarketOption) {
+  confirmedQuote.value = {
+    optionId: String(option.id),
+    version: String(option.quote_version ?? ""),
+    odds: String(option.odds ?? "")
+  };
 }
 
 function marketKey(market: SportsMarket) {
@@ -204,6 +269,8 @@ function startCountdown() {
 function clearSelection() {
   selectedOption.value = undefined;
   selectedMarket.value = undefined;
+  confirmedQuote.value = undefined;
+  pendingTrace = undefined;
   amount.value = "";
 }
 
@@ -239,30 +306,41 @@ watch(() => selectedOption.value?.id, async (id, previous) => {
 // #endif
 
 let requestSerial = 0;
-async function load() {
+async function load(silent = false) {
   if (!requireLogin() || !matchId.value) {
     loading.value = false;
     uni.stopPullDownRefresh();
     return;
   }
   const serial = ++requestSerial;
-  loading.value = true;
-  loadError.value = "";
+  if (!silent) {
+    loading.value = true;
+    loadError.value = "";
+  }
   try {
     const next = await getSportsBetMarkets(matchId.value);
     if (serial !== requestSerial) return;
     bundle.value = next;
     if (selectedOption.value) {
+      // Keep the open sheet in sync: a new price or a suspension is shown in
+      // place and must be confirmed again; a withdrawn option closes the sheet.
       const market = next?.markets?.find(item => selectedMarket.value && marketKey(item) === marketKey(selectedMarket.value));
       const option = market?.options?.find(item => String(item.id) === String(selectedOption.value?.id));
-      if (!option || String(option.odds) !== String(selectedOption.value.odds)) clearSelection();
-      else { selectedMarket.value = market; selectedOption.value = option; }
+      if (!option) {
+        if (!submitting.value) {
+          clearSelection();
+          uni.showToast({ title: t("commerce.sportsDetail.currentMarketClosed"), icon: "none" });
+        }
+      } else {
+        selectedMarket.value = market;
+        selectedOption.value = option;
+      }
     }
     startCountdown();
   } catch (error: any) {
     if (serial !== requestSerial) return;
-    loadError.value = error?.message || t("commerce.sportsDetail.loadFailed");
-    if (bundle.value) uni.showToast({ title: loadError.value, icon: "none" });
+    if (!silent) loadError.value = error?.message || t("commerce.sportsDetail.loadFailed");
+    if (bundle.value && !silent) uni.showToast({ title: loadError.value, icon: "none" });
   } finally {
     if (serial === requestSerial) {
       loading.value = false;
@@ -271,29 +349,100 @@ async function load() {
   }
 }
 
+function stopRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+}
+
+// Poll only while the page is visible. All viewers read the same server
+// snapshot, so polling never adds upstream requests.
+function scheduleRefresh() {
+  stopRefresh();
+  if (!pageVisible) return;
+  const seconds = Math.max(5, Number(bundle.value?.refresh_seconds) || 60);
+  refreshTimer = setTimeout(async () => {
+    if (!pageVisible) return;
+    await load(true);
+    scheduleRefresh();
+  }, seconds * 1000);
+}
+
+async function resumeRefresh() {
+  pageVisible = true;
+  stopRefresh();
+  await load(!!bundle.value);
+  scheduleRefresh();
+}
+
+function pauseRefresh() {
+  pageVisible = false;
+  stopRefresh();
+}
+
+// #ifdef H5
+function visibilityChanged() {
+  if (document.hidden) pauseRefresh();
+  else void resumeRefresh();
+}
+// #endif
+
 function selectOption(option: SportsMarketOption, market: SportsMarket) {
   if (!betOpen.value) {
-    uni.showToast({ title: t("commerce.sportsDetail.currentMarketClosed"), icon: "none" });
+    uni.showToast({ title: isLive.value ? liveStateText.value : t("commerce.sportsDetail.currentMarketClosed"), icon: "none" });
+    return;
+  }
+  if (isSuspended(option)) {
+    uni.showToast({ title: t("commerce.sportsDetail.marketSuspended"), icon: "none" });
     return;
   }
   selectedOption.value = option;
   selectedMarket.value = market;
+  rememberQuote(option);
+  pendingTrace = undefined;
+}
+
+function applyReturnedQuotes(info: unknown[]) {
+  const payload = (info?.[0] || {}) as { options?: SportsMarketOption[] };
+  const latest = payload.options?.find(item => String(item.id) === String(selectedOption.value?.id));
+  if (latest && selectedOption.value) {
+    selectedOption.value = { ...selectedOption.value, ...latest };
+  }
 }
 
 async function submit() {
-  if (!requireLogin() || !canSubmit.value || !selectedOption.value?.id) return;
+  const option = selectedOption.value;
+  if (!requireLogin() || !canSubmit.value || !option?.id) return;
+  const key = [matchId.value, option.id, option.quote_version ?? "", amount.value].join("|");
+  if (!pendingTrace || pendingTrace.key !== key) {
+    pendingTrace = { key, id: newSportsBetTraceId(option.id) };
+  }
+  // Pressing the button is the user's confirmation of the price shown now.
+  rememberQuote(option);
   submitting.value = true;
   try {
     await submitSportsBet({
       matchId: matchId.value,
-      optionId: selectedOption.value.id,
-      amount: amount.value
+      optionId: option.id,
+      amount: amount.value,
+      quoteVersion: option.quote_version,
+      clientTraceId: pendingTrace.id
     });
+    pendingTrace = undefined;
     uni.showToast({ title: t("commerce.sportsDetail.betSuccess"), icon: "none" });
     clearSelection();
-    await load();
+    await load(true);
   } catch (error: any) {
-    uni.showToast({ title: error?.message || t("commerce.sportsDetail.betFailed"), icon: "none" });
+    const code = error instanceof ApiError ? error.code : -1;
+    // A network failure or an in-progress lock leaves the outcome unknown:
+    // keep the trace so the retry returns the same order instead of a new one.
+    if (![-1, 500, 1001].includes(code)) pendingTrace = undefined;
+    if (code === QUOTE_CHANGED || code === QUOTE_SUSPENDED) {
+      applyReturnedQuotes(error.info);
+      uni.showToast({ title: error.message, icon: "none" });
+      await load(true);
+    } else {
+      uni.showToast({ title: error?.message || t("commerce.sportsDetail.betFailed"), icon: "none" });
+    }
   } finally {
     submitting.value = false;
   }
@@ -308,10 +457,16 @@ function openRecord() {
 onLoad((query) => {
   matchId.value = String(query?.match_id || "");
   uni.setNavigationBarTitle({ title: t("commerce.sportsDetail.navigationTitle") });
-  void load();
+  // #ifdef H5
+  document.addEventListener("visibilitychange", visibilityChanged);
+  // #endif
 });
 
-onPullDownRefresh(load);
+// onShow also runs after onLoad, so it performs the first load.
+onShow(() => { void resumeRefresh(); });
+onHide(pauseRefresh);
+
+onPullDownRefresh(() => load(!!bundle.value));
 
 onBackPress(() => {
   if (!selectedOption.value) return false;
@@ -321,9 +476,11 @@ onBackPress(() => {
 
 onUnload(() => {
   requestSerial++;
+  pauseRefresh();
   clearInterval(timer);
   // #ifdef H5
   document.removeEventListener("keydown", sheetKeys);
+  document.removeEventListener("visibilitychange", visibilityChanged);
   // #endif
 });
 </script>
@@ -370,6 +527,13 @@ onUnload(() => {
 .scoreboard-foot { min-height: 44px; padding: 0 17px; gap: 6px; border-top: 1px solid rgba(255,255,255,.12); background: rgba(2,24,26,.30); }
 .close-time, .record-link { display: flex; align-items: center; gap: 6px; }
 .close-time, .closed-label { color: #d5e4df; font-size: 12px; }
+.live-minute { color: #dcf5b6; font-weight: 700; font-variant-numeric: tabular-nums; }
+.inplay-badge { padding: 1px 6px; border-radius: 4px; background: #bbef87; color: #0c3b30; font-size: 11px; font-weight: 750; }
+.empty-hint { display: block; margin-top: 6px; font-size: 12px; color: var(--muted-sports); }
+.option.suspended .odds { color: #8a6d1f; font-size: 13px; }
+.old-price { color: var(--muted-sports); font-size: 12px; text-decoration: line-through; }
+.price.changed { color: #b4551d; }
+.quote-notice { margin-top: 12px; padding: 9px 11px; border-radius: 8px; background: #fff4e5; color: #8a4b12; font-size: 13px; line-height: 1.4; }
 .countdown { color: #dcf5b6; font-variant-numeric: tabular-nums; font-weight: 700; }
 .clock-icon { position: relative; width: 13px; height: 13px; border: 1.5px solid currentColor; border-radius: 50%; }
 .clock-icon::after { content: ""; position: absolute; left: 4px; top: 2px; width: 3px; height: 4px; border-left: 1px solid; border-bottom: 1px solid; }
