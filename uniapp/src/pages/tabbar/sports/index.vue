@@ -35,12 +35,12 @@
       <view class="section-dot" />
       <text class="section-title">{{ matchesTitle }}</text>
     </view>
-    <scroll-view scroll-x class="league-strip" :show-scrollbar="false">
+    <scroll-view v-if="leagueCards.length" scroll-x class="league-strip" :show-scrollbar="false">
       <view v-for="league in leagueCards" :key="leagueKey(league)" class="league-card">
         <SafeImage class="league-icon" :src="leagueIcon(league)" fallback="/static/icons/league-default.svg" mode="aspectFit" />
         <view class="league-main">
           <text class="league-name">{{ leagueName(league) }}</text>
-          <text class="league-count">{{ t("commerce.sportsHome.matchCount").replace("{count}", String(league.count || 0)) }}</text>
+          <text class="league-count">{{ t("commerce.sportsHome.matchCount").replace("{count}", String(league.count || 0)) }}<template v-if="league.area && league.area !== league.name"> · {{ league.area }}</template></text>
         </view>
       </view>
     </scroll-view>
@@ -116,10 +116,10 @@ import { useI18n } from "@/i18n";
 const { locale, t } = useI18n();
 
 const defaultTabs = [
-  { key: "yesterday", name: "" },
   { key: "today", name: "" },
+  { key: "live", name: "" },
   { key: "tomorrow", name: "" },
-  { key: "fixtures", name: "" }
+  { key: "upcoming", name: "" }
 ];
 
 const defaultStats = computed(() => [
@@ -127,11 +127,6 @@ const defaultStats = computed(() => [
   { name: t("commerce.sportsHome.stats.inProgress"), value: "0", desc: t("commerce.sportsHome.stats.liveScores") },
   { name: t("commerce.sportsHome.stats.averageGoals"), value: "0", desc: t("commerce.sportsHome.stats.scoredMatches") }
 ]);
-
-const defaultLeagues = [
-  { key: "world-cup", name: "FIFA World Cup", count: "0", icon_url: "/static/icons/league-default.svg" },
-  { key: "premier-league", name: "Premier League", count: "0", icon_url: "/static/icons/league-default.svg" }
-];
 
 const tabs = ref(defaultTabs);
 const selectedTab = ref("today");
@@ -151,7 +146,7 @@ const matchesTitle = computed(() =>
 const quickStatsTitle = computed(() =>
   localizedHomeTitle("quick_stats_title") || t("commerce.sportsHome.todayData")
 );
-const leagueCards = computed(() => (home.value?.top_leagues?.length ? home.value.top_leagues : defaultLeagues));
+const leagueCards = computed(() => home.value?.top_leagues || []);
 const statCards = computed(() => (home.value?.quick_stats?.length ? home.value.quick_stats : defaultStats.value));
 
 function localizedHomeTitle(base: "matches_title" | "quick_stats_title") {
@@ -295,7 +290,7 @@ function statusText(text?: string) {
 
 function matchLeagueName(match: SportsMatch) {
   const source = match as unknown as Record<string, unknown>;
-  return localizedValue(source, "competition_type") || localizedValue(source, "league_name") || t("commerce.sportsHome.footballEvent");
+  return localizedValue(source, "league_name") || localizedValue(source, "competition_type") || t("commerce.sportsHome.footballEvent");
 }
 
 function leagueName(league: Record<string, unknown>) {
@@ -719,6 +714,8 @@ onPullDownRefresh(() => {
   margin-top: 10rpx;
   color: var(--ink-3);
   font-size: 21rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .match-card {

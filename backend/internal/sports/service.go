@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -245,9 +246,40 @@ func (s *Service) Home(
 		"matches": matches, "upcoming": upcoming, "competitions": competitions,
 		"inplay_enabled":  boolNumber(s.inplay.Display),
 		"refresh_seconds": strconv.Itoa(s.refreshSeconds(tab)),
-		"top_leagues":     []any{}, "quick_stats": []any{}, "analysis": []any{},
+		"top_leagues":     homeLeagues(orderedIDs, records), "quick_stats": []any{}, "analysis": []any{},
 		"matches_title": "体育赛事", "quick_stats_title": "赛事数据",
 	}, nil
+}
+
+type homeLeague struct {
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Area  string `json:"area,omitempty"`
+	Count int    `json:"count"`
+}
+
+func homeLeagues(matchIDs []int64, records map[int64]matchRecord) []homeLeague {
+	leagues := make([]homeLeague, 0)
+	indices := make(map[string]int)
+	for _, id := range matchIDs {
+		match := records[id]
+		name := strings.TrimSpace(match.Competition)
+		area := strings.TrimSpace(match.CompetitionType)
+		if name == "" {
+			name = area
+		}
+		if name == "" {
+			continue
+		}
+		key := url.PathEscape(area) + "/" + url.PathEscape(name)
+		if index, ok := indices[key]; ok {
+			leagues[index].Count++
+			continue
+		}
+		indices[key] = len(leagues)
+		leagues = append(leagues, homeLeague{Key: key, Name: name, Area: area, Count: 1})
+	}
+	return leagues
 }
 
 func (s *Service) MatchDetail(ctx context.Context, rawMatchID string) (map[string]any, error) {
