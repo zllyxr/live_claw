@@ -73,10 +73,10 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 			return
 		}
 		amount, amountIncluded, _ := providerString(fields["amount"])
-		if amount != "28.8" || fields["rate"] != "1" || !amountIncluded ||
+		validPrice := (amount == "28.8" && fields["name"] == "BEpusdt联调档位") || (amount == "12.3" && fields["name"] == "自定义充值")
+		if !validPrice || fields["rate"] != "1" || !amountIncluded ||
 			fields["fiat"] != "USD" ||
-			fields["trade_type"] != "usdt.trc20" ||
-			fields["name"] != "BEpusdt联调档位" {
+			fields["trade_type"] != "usdt.trc20" {
 			http.Error(w, "unexpected immutable order snapshot", http.StatusBadRequest)
 			return
 		}
@@ -102,7 +102,7 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 			"data": map[string]any{
 				"trade_id": "trade-" + orderNo, "order_id": orderNo,
 				"fiat": "USD", "trade_type": "usdt.trc20",
-				"amount": "28.8", "actual_amount": actual,
+				"amount": amount, "actual_amount": actual,
 				"token": "TRx-" + orderNo, "status": 1, "expiration_time": 1200,
 				"payment_url": provider.URL + "/pay/checkout-counter/trade-" + orderNo,
 			},
@@ -383,6 +383,38 @@ func TestBEpusdtPaymentIntegration(t *testing.T) {
 		t.Fatalf("early callback result was not preserved: %#v", earlyOrder)
 	}
 	assertPaidOnce(t, ctx, db, fixture.userID, earlyOrderNo, 576)
+
+	t.Run("custom amount", func(t *testing.T) {
+		req := CreateRequest{UserID: fixture.otherUserID, CustomAmount: "12.30", ClientTraceID: "custom-" + fixture.suffix, QuotedCoins: "123", QuotedCurrency: "USD"}
+		for _, invalid := range []string{"0", "-1", "0.01", "12.34", "1e2", "1.200", "1000001.00"} {
+			bad := req
+			bad.CustomAmount = invalid
+			bad.QuotedCoins = ""
+			if _, e := service.CreateRecharge(ctx, bad); !errors.Is(e, ErrInvalidRequest) {
+				t.Fatalf("accepted invalid amount %s: %v", invalid, e)
+			}
+		}
+		order, e := service.CreateRecharge(ctx, req)
+		if e != nil || order.AmountMinor != 1230 || order.CoinAmount != 123 || order.ProductID != 0 || order.ActualAmount != "12.3" {
+			t.Fatalf("custom checkout: %+v %v", order, e)
+		}
+		req.CustomAmount = "12.3"
+		retry, e := service.CreateRecharge(ctx, req)
+		if e != nil || retry.OrderNo != order.OrderNo {
+			t.Fatalf("retry created a different order: %v", e)
+		}
+		req.CustomAmount = "12.4"
+		if _, e = service.CreateRecharge(ctx, req); !errors.Is(e, ErrIdempotencyReuse) {
+			t.Fatalf("reused trace with new amount: %v", e)
+		}
+		notice := signedCallback(t, apiToken, map[string]any{"trade_id": order.ProviderOrderNo, "order_id": order.OrderNo, "amount": "12.3", "actual_amount": "12.3", "token": order.PaymentAddress, "block_transaction_id": "custom-block-" + fixture.suffix, "status": 2})
+		for i := 0; i < 2; i++ {
+			if _, e = service.HandleBEpusdtCallback(ctx, notice); e != nil {
+				t.Fatal(e)
+			}
+		}
+		assertPaidOnce(t, ctx, db, fixture.otherUserID, order.OrderNo, 699)
+	})
 
 	// Simulate the provider accepting a create request while its response is
 	// lost. The local row must already contain everything needed for a retry.

@@ -132,7 +132,10 @@ func (d *Dispatcher) processOne(ctx context.Context) (bool, error) {
 }
 
 func (d *Dispatcher) publish(ctx context.Context, event outboxEvent) error {
-	if !json.Valid(event.Payload) {
+	var gift struct {
+		RoomTotal string `json:"room_gift_coins"`
+	}
+	if err := json.Unmarshal(event.Payload, &gift); err != nil {
 		return errors.New("invalid IM outbox payload")
 	}
 	envelope := append([]byte(`{"type":"message","data":`), event.Payload...)
@@ -147,6 +150,9 @@ func (d *Dispatcher) publish(ctx context.Context, event outboxEvent) error {
 	}
 	defer rows.Close()
 	pipe := d.redis.Pipeline()
+	if gift.RoomTotal != "" {
+		pipe.Publish(ctx, roomCoinsChannel(event.AggregateID), gift.RoomTotal)
+	}
 	for rows.Next() {
 		var userID int64
 		if err = rows.Scan(&userID); err != nil {

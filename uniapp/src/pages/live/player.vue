@@ -514,6 +514,7 @@
 
 <script setup lang="ts">
 import { displayUserId } from "@/utils/format";
+import { websocketOrigin, websocketURL } from "@/utils/nativeLiveIM";
 import GiftEffect from "@/components/GiftEffect.vue";
 import { computed, nextTick, onUnmounted, ref } from "vue";
 import { onHide, onLoad, onShow } from "@dcloudio/uni-app";
@@ -794,6 +795,17 @@ function numberValue(source: unknown, keys: string[], fallback = 0) {
   return Number.isFinite(value) ? value : fallback;
 }
 
+function updateRoomVotes(value: unknown) {
+  const amount = String(value ?? "");
+  if (!/^\d+$/.test(amount)) return;
+  const total = amount.replace(/^0+(?=\d)/, "");
+  // WebSocket history, HTTP snapshots and the send receipt can arrive out of order.
+  const previous = roomVotes.value;
+  if (total.length > previous.length || (total.length === previous.length && total > previous)) {
+    roomVotes.value = total;
+  }
+}
+
 function applyLiveUserListInfo(info: unknown) {
   const record = asRecord(info);
   const list = firstArray(record, ["userlists", "userlist", "users", "list"]);
@@ -805,9 +817,7 @@ function applyLiveUserListInfo(info: unknown) {
     initialNums.value = nums;
   }
   const votes = textValue(record, ["votestotal", "votes"], "");
-  if (votes) {
-    roomVotes.value = votes;
-  }
+  updateRoomVotes(votes);
 }
 
 function mergeLiveUser(item: UserProfile) {
@@ -841,15 +851,45 @@ function removeLiveUser(uid: string) {
 }
 
 function handleSocketGift(event: LiveSocketGift) {
-  if (event.votes) {
-    roomVotes.value = event.votes;
-  }
+  updateRoomVotes(event.votes);
   pushChat(event.chat);
   if (event.fromHistory) return;
   displayConfirmedGift(event.orderID, event.name, event.giftName, event.giftCount, event.giftIcon, event.effectURL);
 }
 
+let guestSocket: UniApp.SocketTask | undefined;
+let guestRetry: ReturnType<typeof setTimeout> | undefined;
+
+function stopGuestSocket() {
+  clearTimeout(guestRetry);
+  const previous = guestSocket;
+  guestSocket = undefined;
+  previous?.close({});
+}
+
+function connectGuestSocket() {
+  if (disposed || leavingRoom || isLoggedIn() || !stream.value) return;
+  const url = websocketURL("/ws/room-coins?room=" + encodeURIComponent(stream.value));
+  const task = uni.connectSocket({ url, header: { Origin: websocketOrigin(url) }, complete: () => undefined });
+  guestSocket = task;
+  task.onMessage(({ data }) => {
+    if (task !== guestSocket || typeof data !== "string") return;
+    const event = JSON.parse(data);
+    if (event.type === "ready") void refreshLiveUsers().catch(() => undefined);
+    else updateRoomVotes(event.votestotal);
+  });
+  const retry = () => {
+    if (task !== guestSocket) return;
+    guestSocket = undefined;
+    task.close({});
+    guestRetry = setTimeout(connectGuestSocket, 1500);
+  };
+  task.onClose(retry);
+  task.onError(retry);
+}
+
 function disconnectLiveSocket() {
+  stopGuestSocket();
   liveSocketClient?.disconnect();
   liveSocketClient = undefined;
   socketConnected.value = false;
@@ -872,6 +912,7 @@ function connectLiveSocket(info: unknown) {
     userType: socketUserType.value,
     guardType: myGuardType.value,
     onConnect: (connected, state) => {
+      if (connected && !socketConnected.value) void refreshLiveUsers().catch(() => undefined);
       socketConnected.value = connected;
       socketState.value = state;
     },
@@ -905,11 +946,7 @@ function connectLiveSocket(info: unknown) {
         }).catch(() => undefined);
       }
     },
-    onVotes: (votes) => {
-      if (votes) {
-        roomVotes.value = votes;
-      }
-    },
+    onVotes: updateRoomVotes,
     onLiveEnd: (reason) => {
       addSystem(reason || t("live.liveEnded"));
     },
@@ -1440,6 +1477,7 @@ async function initRoom() {
     } else {
       configureTrial();
       disconnectLiveSocket();
+      connectGuestSocket();
     }
     if (disposed || leavingRoom) return;
     void checkRoomStatus();
@@ -1633,6 +1671,7 @@ async function sendGift() {
       expectedPrice: selectedGift.value.needcoin,
       clientRequestId
     });
+    updateRoomVotes(result?.votestotal);
     if (result?.coin !== undefined && giftBundle.value) {
       giftBundle.value = { ...giftBundle.value, coin: result.coin as string | number };
     }
@@ -2063,6 +2102,7 @@ async function leaveRoom() {
     return;
   }
   leavingRoom = true;
+  stopGuestSocket();
   clearTimeout(roomCheckTimer);
   clearTimeout(directRefreshTimer);
   const client = liveSocketClient;
@@ -2120,7 +2160,7 @@ onLoad((query) => {
   stream.value = deepDecode(params.stream || "");
   anchorName.value = deepDecode(params.anchor || params.title || t("home.host"));
   anchorAvatar.value = displayUrl(deepDecode(params.avatar || ""), "/static/brand/icon-round.webp");
-  roomVotes.value = deepDecode(params.votes || params.hotvotes || "0");
+  roomVotes.value = "0";
   initialNums.value = deepDecode(params.nums || "0");
   void resolveRoomStream();
   void initRoom();
@@ -2134,6 +2174,7 @@ onShow(() => {
 
 onUnmounted(() => {
   disposed = true;
+  stopGuestSocket();
   clearTimeout(roomCheckTimer);
   if (liveSocketClient) {
     void liveSocketClient.leave();

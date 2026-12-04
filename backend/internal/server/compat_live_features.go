@@ -13,6 +13,7 @@ import (
 
 	"github.com/zllyxr/live_claw/backend/internal/idgen"
 	"github.com/zllyxr/live_claw/backend/internal/im"
+	"github.com/zllyxr/live_claw/backend/internal/live"
 	"github.com/zllyxr/live_claw/backend/internal/wallet"
 )
 
@@ -39,6 +40,7 @@ type compatLiveGiftResult struct {
 	GiftEffect       string
 	GiftCount        int64
 	UnitPriceCoin    int64
+	RoomGiftCoins    int64
 	TotalCoin        int64
 	AvailableCoin    int64
 	BroadcastPending bool
@@ -223,6 +225,7 @@ func (s *Server) compatSendLiveGift(w http.ResponseWriter, r *http.Request) {
 		"giftsvga":          result.GiftEffect,
 		"giftcount":         result.GiftCount,
 		"totalcoin":         result.TotalCoin,
+		"votestotal":        strconv.FormatInt(result.RoomGiftCoins, 10),
 		"coin":              strconv.FormatInt(result.AvailableCoin, 10),
 		"broadcast_pending": result.BroadcastPending,
 	})
@@ -356,11 +359,22 @@ func (s *Server) createLiveGift(
 	if err != nil {
 		return compatLiveGiftResult{}, err
 	}
+	// TransferTx holds the recipient wallet lock through commit, so concurrent
+	// gifts to the room observe all earlier committed transfers. This order
+	// receives its ledger reference below and is not yet in the settled sum.
+	previousTotal, err := live.GiftCoinTotal(ctx, tx, room.ID)
+	if err != nil {
+		return compatLiveGiftResult{}, err
+	}
+	roomTotal := previousTotal + total
+	if roomTotal < previousTotal {
+		return compatLiveGiftResult{}, errors.New("room gift total overflow")
+	}
 	message, err := s.im.AppendTrustedLiveGiftTx(ctx, tx, im.TrustedLiveGiftRequest{
 		ConversationID: room.RoomNo, OrderID: orderNo, ClientRequestID: clientRequestID,
 		SenderUserID: senderUserID, ReceiverUserID: room.HostUserID,
 		GiftID: giftID, GiftName: giftName, GiftIcon: giftIcon, GiftEffect: giftEffect,
-		GiftCount: count, TotalCoin: total,
+		GiftCount: count, TotalCoin: total, RoomGiftCoins: roomTotal,
 	})
 	if err != nil {
 		return compatLiveGiftResult{}, err
@@ -385,7 +399,7 @@ func (s *Server) createLiveGift(
 		LiveRoomID: room.ID, ReceiverUserID: room.HostUserID,
 		GiftID: giftID, GiftName: giftName, GiftIcon: giftIcon, GiftEffect: giftEffect,
 		GiftCount: count, UnitPriceCoin: unitPrice, TotalCoin: total,
-		AvailableCoin: transfer.Debit.Available, BroadcastPending: true,
+		RoomGiftCoins: roomTotal, AvailableCoin: transfer.Debit.Available, BroadcastPending: true,
 	}, nil
 }
 
@@ -419,6 +433,10 @@ func loadCompatLiveGift(
 	if errors.Is(err, sql.ErrNoRows) {
 		return compatLiveGiftResult{}, false, nil
 	}
+	if err != nil {
+		return compatLiveGiftResult{}, false, err
+	}
+	result.RoomGiftCoins, err = live.GiftCoinTotal(ctx, tx, result.LiveRoomID)
 	if err != nil {
 		return compatLiveGiftResult{}, false, err
 	}

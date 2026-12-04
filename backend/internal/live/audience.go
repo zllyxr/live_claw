@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"database/sql"
 	"strconv"
 
 	"github.com/zllyxr/live_claw/backend/internal/liveaudience"
@@ -10,6 +11,17 @@ import (
 const touchViewerSQL = `INSERT INTO live_viewer_presence(room_id,user_id,seen_at)
  SELECT room_id,?,CURRENT_TIMESTAMP(3) FROM live_audience_sessions WHERE room_id=?
  ON DUPLICATE KEY UPDATE seen_at=CURRENT_TIMESTAMP(3)`
+
+// GiftCoinTotal includes settled gifts for this room, including gifts from before
+// live totals were added to the WebSocket payload.
+func GiftCoinTotal(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, roomID int64) (int64, error) {
+	var total int64
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(SUM(total_coin),0) FROM live_gift_orders
+        WHERE live_room_id=? AND ledger_entry_no IS NOT NULL`, roomID).Scan(&total)
+	return total, err
+}
 
 func (s *Service) audience(ctx context.Context, room Room) (map[string]any, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT v.user_id,v.synthetic,COALESCE(NULLIF(u.nickname,''),u.username),
@@ -41,5 +53,9 @@ func (s *Service) audience(ctx context.Context, room Room) (map[string]any, erro
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	return map[string]any{"userlist": users, "nums": strconv.Itoa(len(users)), "real_count": len(users) - virtualCount - 1, "virtual_count": virtualCount, "votestotal": "0"}, nil
+	total, err := GiftCoinTotal(ctx, s.db, room.ID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"userlist": users, "nums": strconv.Itoa(len(users)), "real_count": len(users) - virtualCount - 1, "virtual_count": virtualCount, "votestotal": strconv.FormatInt(total, 10)}, nil
 }

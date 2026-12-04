@@ -5,6 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
+	"github.com/zllyxr/live_claw/backend/internal/auth"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -273,7 +279,7 @@ func TestLiveGiftAtomicIdempotentIntegration(t *testing.T) {
 	if !strings.HasSuffix(first.GiftEffect, avatarKey) || repeated.GiftEffect != first.GiftEffect {
 		t.Fatal("gift effect snapshot lost")
 	}
-	if repeated.OrderID != first.OrderID || repeated.AvailableCoin != 900 {
+	if repeated.OrderID != first.OrderID || repeated.AvailableCoin != 900 || first.RoomGiftCoins != 100 || repeated.RoomGiftCoins != 100 {
 		t.Fatalf("gift retry was not idempotent: first=%#v repeated=%#v", first, repeated)
 	}
 	var giftMessageText string
@@ -288,6 +294,9 @@ func TestLiveGiftAtomicIdempotentIntegration(t *testing.T) {
 	}
 	if len(giftPayload.Messages) != 1 || !strings.HasSuffix(fmt.Sprint(giftPayload.Messages[0]["uhead"]), avatarKey) {
 		t.Fatal("trusted gift message lost the sender avatar")
+	}
+	if giftPayload.Messages[0]["ct"].(map[string]any)["votestotal"] != "100" {
+		t.Fatal("missing settled room total in gift message")
 	}
 	if giftPayload.Messages[0]["ct"].(map[string]any)["giftsvga"] != first.GiftEffect {
 		t.Fatal("broadcast lost gift effect")
@@ -351,4 +360,75 @@ func TestLiveGiftAtomicIdempotentIntegration(t *testing.T) {
 			orderCount, ledgerCount, senderBalance, hostBalance,
 		)
 	}
+	if addr := os.Getenv("CLAW_TEST_REDIS_ADDR"); addr != "" {
+		t.Run("viewer and guest receive cumulative totals", func(t *testing.T) {
+			rdb := redis.NewClient(&redis.Options{Addr: addr})
+			defer rdb.Close()
+			sessionID, _ := idgen.New()
+			token := "viewer-" + suffix
+			if _, e := db.ExecContext(ctx, "INSERT INTO user_sessions(id,user_id,token_hash,expires_at) VALUES(?,?,SHA2(?,256),NOW()+INTERVAL 1 HOUR)", sessionID, targetID, token); e != nil {
+				t.Fatal(e)
+			}
+			defer db.ExecContext(ctx, "DELETE FROM user_sessions WHERE id=?", sessionID)
+			mux := http.NewServeMux()
+			im.NewHandler(im.New(db, rdb), auth.New(db), rdb).Register(mux)
+			host := httptest.NewServer(mux)
+			defer host.Close()
+			open := func(path string) *websocket.Conn {
+				conn, _, e := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(host.URL, "http")+path, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				conn.SetReadDeadline(time.Now().Add(8 * time.Second))
+				return conn
+			}
+			guest := open("/ws/room-coins?room=" + roomNo)
+			defer guest.Close()
+			viewer := open("/ws/im?live_room=" + roomNo)
+			defer viewer.Close()
+			if e := viewer.WriteJSON(map[string]any{"type": "auth", "uid": targetID, "token": token}); e != nil {
+				t.Fatal(e)
+			}
+			for _, conn := range []*websocket.Conn{guest, viewer} {
+				var ready map[string]any
+				if e := conn.ReadJSON(&ready); e != nil || ready["type"] != "ready" {
+					t.Fatalf("socket not ready: %v", e)
+				}
+			}
+			next, e := server.createLiveGift(ctx, senderID, room, requestID+"-next", giftID, 1, 50)
+			if e != nil || next.RoomGiftCoins != 150 {
+				t.Fatalf("second gift: %v", e)
+			}
+			dispatchCtx, stop := context.WithCancel(ctx)
+			defer stop()
+			go im.NewDispatcher(db, rdb, slog.Default()).Run(dispatchCtx)
+			for _, want := range []string{"100", "150"} {
+				var public map[string]string
+				if e = guest.ReadJSON(&public); e != nil || len(public) != 1 || public["votestotal"] != want {
+					t.Fatalf("guest total %s: %v %v", want, public, e)
+				}
+				for {
+					var event struct{ Data im.Message }
+					if e = viewer.ReadJSON(&event); e != nil {
+						t.Fatal(e)
+					}
+					if event.Data.MessageType != 100 {
+						continue
+					}
+					var body struct {
+						Msg []struct {
+							Content struct {
+								Total string `json:"votestotal"`
+							} `json:"ct"`
+						}
+					}
+					if e = json.Unmarshal([]byte(event.Data.TextContent), &body); e != nil || len(body.Msg) != 1 || body.Msg[0].Content.Total != want {
+						t.Fatalf("viewer total %s: %v", want, e)
+					}
+					break
+				}
+			}
+		})
+	}
+
 }

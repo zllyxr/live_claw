@@ -23,6 +23,7 @@ type TrustedLiveGiftRequest struct {
 	GiftIcon        string
 	GiftEffect      string
 	GiftCount       int64
+	RoomGiftCoins   int64
 	TotalCoin       int64
 }
 
@@ -136,6 +137,7 @@ func (s *Service) AppendTrustedLiveGiftTx(
 				"giftsvga":          request.GiftEffect,
 				"giftcount":         request.GiftCount,
 				"totalcoin":         request.TotalCoin,
+				"votestotal":        strconv.FormatInt(request.RoomGiftCoins, 10),
 			},
 		}},
 	}
@@ -182,7 +184,12 @@ func (s *Service) AppendTrustedLiveGiftTx(
 		MessageType: 100, TextContent: string(textContent), Metadata: metadata,
 		SenderName: senderName, SenderAvatar: senderAvatar, CreatedAt: createdAt.UnixMilli(),
 	}
-	payload, err := json.Marshal(message)
+	// The outbox-only field lets the dispatcher publish a public numeric total
+	// without exposing the authenticated IM envelope to guest viewers.
+	payload, err := json.Marshal(struct {
+		Message
+		RoomGiftCoins string `json:"room_gift_coins"`
+	}{message, strconv.FormatInt(request.RoomGiftCoins, 10)})
 	if err != nil {
 		return Message{}, err
 	}

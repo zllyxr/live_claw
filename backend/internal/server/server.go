@@ -552,18 +552,26 @@ func compatWalletBalance(ctx context.Context, db compatWalletQuerier, userID int
 		return nil, err
 	}
 	channelRows, err := db.QueryContext(ctx, `
-		SELECT channel_key,name,currency FROM payment_channels WHERE status=1 ORDER BY sort_order DESC,id`)
+		SELECT channel_key,name,currency,provider,currency_scale,min_amount_minor,max_amount_minor FROM payment_channels WHERE status=1 ORDER BY sort_order DESC,id`)
 	if err != nil {
 		return nil, err
 	}
 	defer channelRows.Close()
 	payList := make([]map[string]any, 0, 4)
 	for channelRows.Next() {
-		var key, name, currency string
-		if err = channelRows.Scan(&key, &name, &currency); err != nil {
+		var key, name, currency, provider string
+		var scale int
+		var minMinor, maxMinor int64
+		if err = channelRows.Scan(&key, &name, &currency, &provider, &scale, &minMinor, &maxMinor); err != nil {
 			return nil, err
 		}
-		payList = append(payList, map[string]any{"id": key, "name": name, "fiat_currency": currency, "thumb": "", "href": ""})
+		method := map[string]any{"id": key, "name": name, "fiat_currency": currency, "thumb": "", "href": ""}
+		if key == payment.USDTChannelKey && provider == "bepusdt" && currency == "USD" && scale == 2 {
+			method["custom_amount"] = true
+			method["min_amount_minor"], method["max_amount_minor"] = minMinor, maxMinor
+			method["cents_per_coin"] = payment.USDCentsPerCoin
+		}
+		payList = append(payList, method)
 	}
 	if err = channelRows.Err(); err != nil {
 		return nil, err

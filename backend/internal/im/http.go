@@ -66,6 +66,7 @@ func NewHandler(service *Service, authService *auth.Service, redisClient *redis.
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ws/im", h.socket)
+	mux.HandleFunc("GET /ws/room-coins", h.roomCoinsSocket)
 	mux.HandleFunc("GET /api/v2/im/conversations", h.authenticated(h.listConversations))
 	mux.HandleFunc("POST /api/v2/im/direct", h.authenticated(h.createDirect))
 	mux.HandleFunc("POST /api/v2/im/groups", h.authenticated(h.createGroup))

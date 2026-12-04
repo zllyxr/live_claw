@@ -154,8 +154,14 @@ func (s *Server) compatCreateBEpusdtOrder(
 	if traceID == "" {
 		traceID = strings.TrimSpace(r.FormValue("trace_id"))
 	}
+	customAmount := r.FormValue("custom_amount")
+	if customAmount != "" && r.FormValue("changeid") != "" {
+		writeCompat(w, 400, "请选择固定档位或输入自定义金额", nil)
+		return
+	}
 	order, err := s.payments.CreateRecharge(r.Context(), payment.CreateRequest{
-		UserID: userID, ProductID: compatInt64(r.FormValue("changeid")),
+		CustomAmount: customAmount,
+		UserID:       userID, ProductID: compatInt64(r.FormValue("changeid")),
 		ClientTraceID: traceID, ClientIP: requestIP(r),
 		QuotedAmount: r.FormValue("money"), QuotedCurrency: r.FormValue("fiat_currency"), QuotedCoins: r.FormValue("coin"),
 	})

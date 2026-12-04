@@ -71,6 +71,10 @@ export interface WalletRule {
 }
 
 export interface WalletPayMethod {
+  custom_amount?: boolean;
+  cents_per_coin?: number;
+  min_amount_minor?: number;
+  max_amount_minor?: number;
   fiat_currency?: string;
   id?: "ali" | "wx" | "paypal" | "usdt" | "balance" | string;
   name?: string;

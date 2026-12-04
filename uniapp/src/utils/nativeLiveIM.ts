@@ -83,7 +83,7 @@ function currentAccountMatches(expected = ownerAccountKey) {
   return sessionKey(getSession()) === expected;
 }
 
-function websocketURL(path = "/ws/im") {
+export function websocketURL(path = "/ws/im") {
   const rawPath = String(path || "/ws/im").trim();
   if (/^wss?:\/\//i.test(rawPath)) {
     return rawPath;
@@ -103,7 +103,7 @@ function websocketURL(path = "/ws/im") {
     .replace(/^https:/i, "wss:");
 }
 
-function websocketOrigin(url: string) {
+export function websocketOrigin(url: string) {
   const httpURL = String(url || "")
     .replace(/^ws:/i, "http:")
     .replace(/^wss:/i, "https:");

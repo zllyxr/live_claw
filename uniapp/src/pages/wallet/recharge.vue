@@ -16,7 +16,7 @@
       <button class="function-button" @tap="openChargeDetail">{{ t("commerce.recharge.details") }}</button>
     </view>
 
-    <view v-if="rules.length" class="rule-grid">
+    <view v-if="rules.length || supportsCustom" class="rule-grid">
       <view
         v-for="(rule, index) in rules"
         :key="String(rule.id || index)"
@@ -28,12 +28,24 @@
         <text class="rule-money">{{ rule.fiat_currency }} {{ rule.money || "0" }}</text>
         <text v-if="Number(rule.give || 0) > 0" class="give">{{ t("commerce.recharge.bonus") }} {{ rule.give }}</text>
       </view>
+      <view v-if="supportsCustom" class="rule-card" :class="{ active: customSelected }" @tap="selectedRuleIndex = -1">
+        <template v-if="customSelected">
+          <input v-model="customInput" class="custom-input" type="text" inputmode="decimal" :maxlength="12" :focus="true"
+            :aria-label="t('commerce.recharge.customAmount')" placeholder="USD" />
+          <text v-if="customRule" class="rule-money">{{ coinOf(customRule) }} {{ t("commerce.common.coin") }}</text>
+        </template>
+        <text v-else class="rule-coin">{{ t("commerce.recharge.otherAmount") }}</text>
+      </view>
     </view>
     <EmptyState
       v-else
       :title="loading ? t('commerce.recharge.loadingTiers') : t('commerce.recharge.noTiers')"
       :description="t('commerce.recharge.noTiersDescription')"
     />
+
+    <view v-if="customSelected" class="custom-hint">
+      {{ t("commerce.recharge.customHint", { min: customMinUSD, max: customMaxUSD, step: customStepUSD }) }}
+    </view>
 
     <view class="section-head pay-head">
       <text class="section-head-start">{{ t("commerce.recharge.paymentMethod") }}</text>
@@ -136,6 +148,7 @@ const { t } = useI18n();
 
 const wallet = ref<WalletBalance>();
 const selectedRuleIndex = ref(0);
+const customInput = ref("");
 const selectedPayIndex = ref(0);
 const loading = ref(false);
 const submitting = ref(false);
@@ -152,7 +165,23 @@ const rules = computed(() => {
   const currency = selectedPay.value?.fiat_currency;
   return currency ? catalog.filter(rule => rule.fiat_currency === currency) : catalog;
 });
-const selectedRule = computed(() => rules.value[selectedRuleIndex.value]);
+const supportsCustom = computed(() => flagIsTrue(selectedPay.value?.custom_amount) && paymentAvailable(selectedPay.value));
+const customSelected = computed(() => supportsCustom.value && selectedRuleIndex.value === -1);
+const centsPerCoin = computed(() => Number(selectedPay.value?.cents_per_coin || 10));
+const customMinMinor = computed(() => Math.max(centsPerCoin.value, Math.ceil(Number(selectedPay.value?.min_amount_minor || 0) / centsPerCoin.value) * centsPerCoin.value));
+const customMaxMinor = computed(() => Number(selectedPay.value?.max_amount_minor || 0));
+const customMinUSD = computed(() => (customMinMinor.value / 100).toFixed(2));
+const customMaxUSD = computed(() => customMaxMinor.value ? (Math.floor(customMaxMinor.value / centsPerCoin.value) * centsPerCoin.value / 100).toFixed(2) : "∞");
+const customStepUSD = computed(() => (centsPerCoin.value / 100).toFixed(2));
+const customRule = computed<WalletRule | undefined>(() => {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(customInput.value);
+  if (!match) return;
+  const minor = Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(minor) || minor < customMinMinor.value || minor % centsPerCoin.value !== 0 ||
+      (customMaxMinor.value > 0 && minor > customMaxMinor.value)) return;
+  return { id: "custom", money: (minor / 100).toFixed(2), fiat_currency: "USD", coin: String(minor / centsPerCoin.value) };
+});
+const selectedRule = computed(() => customSelected.value ? customRule.value : rules.value[selectedRuleIndex.value]);
 const noAvailablePayment = computed(
   () =>
     !loading.value &&
@@ -167,7 +196,7 @@ const canTapCharge = computed(
     !pending.value &&
     walletUID.value === currentUID() &&
     paymentAvailable(selectedPay.value) &&
-    ruleAvailable(selectedRule.value)
+    Boolean(customSelected.value ? customRule.value : ruleAvailable(selectedRule.value))
 );
 const chargeButtonText = computed(() => {
   if (pending.value) {
@@ -179,9 +208,10 @@ const chargeButtonText = computed(() => {
   if (selectedPay.value && !paymentAvailable(selectedPay.value)) {
     return t("commerce.recharge.channelUnavailable");
   }
-  if (selectedRule.value && !ruleAvailable(selectedRule.value)) {
+  if (!customSelected.value && selectedRule.value && !ruleAvailable(selectedRule.value)) {
     return t("commerce.recharge.tierUnavailable");
   }
+  if (customSelected.value && !customRule.value) return t("commerce.recharge.customAmount");
   if (!selectedRule.value) {
     return t("commerce.recharge.selectAmount");
   }
@@ -338,7 +368,7 @@ function currentUID() {
 function selectPay(index: number) {
   const previousCurrency = selectedPay.value?.fiat_currency;
   selectedPayIndex.value = index;
-  if (selectedPay.value?.fiat_currency !== previousCurrency) selectedRuleIndex.value = 0;
+  if (selectedPay.value?.fiat_currency !== previousCurrency || (selectedRuleIndex.value === -1 && !supportsCustom.value)) selectedRuleIndex.value = 0;
 }
 
 function openPaymentUrl(url: string, title = "") {
@@ -492,12 +522,12 @@ async function charge() {
   // Malformed or disabled catalog entries must stop before trace lookup,
   // local storage writes, or any payment-order request. Production never
   // presents fake payment methods or non-ordering preview tiers.
-  if (!paymentAvailable(pay) || !ruleAvailable(rule)) {
+  if (!paymentAvailable(pay) || (!customSelected.value && !ruleAvailable(rule))) {
     uni.showToast({ title: t("commerce.recharge.invalidConfiguration"), icon: "none" });
     return;
   }
   const uid = currentUID();
-  const productId = String(rule.id || "");
+  const productId = customSelected.value ? `custom:${rule.money}` : String(rule.id || "");
   const payId = String(pay.id || "");
   const previousAttempt = readPaymentCreateAttempt(uid);
   const clientTraceId =
@@ -613,6 +643,7 @@ function resetAccountState() {
   loading.value = false;
   checkingPending.value = false;
   selectedRuleIndex.value = 0;
+  customInput.value = "";
   selectedPayIndex.value = 0;
 }
 
@@ -748,6 +779,21 @@ onPullDownRefresh(() => {
   border-radius: 18rpx;
   text-align: center !important;
   background: #fff;
+}
+
+.custom-input {
+  width: 100%;
+  height: 56rpx;
+  color: var(--ink);
+  font-size: 32rpx;
+  font-weight: 700;
+  text-align: center;
+}
+
+.custom-hint {
+  margin-top: 14rpx;
+  color: var(--ink);
+  font-size: 24rpx;
 }
 
 .rule-card.active {

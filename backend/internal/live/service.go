@@ -37,6 +37,7 @@ type Service struct {
 }
 
 type Room struct {
+	giftCoins               int64
 	virtualCount, realCount int
 	directHLS               string
 	ID                      int64
@@ -101,7 +102,7 @@ func (s *Service) Hot(ctx context.Context, page int, pageSize int) ([]map[string
 		       room.provider,room.provider_room_id,room.provider_page,COALESCE(room.direct_hls_url,''),room.status,
 		       COALESCE(NULLIF(profile.nickname,''),NULLIF(user.nickname,''),user.username),
 		       COALESCE(NULLIF(profile.avatar_url,''),''),
-		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status,`+liveaudience.Counts+`
+		       COALESCE(NULLIF(profile.cover_url,''),''),room.updated_at,profile.updated_at,profile.verified_at,profile.last_resolve_status,(SELECT COALESCE(SUM(g.total_coin),0) FROM live_gift_orders g WHERE g.live_room_id=room.id AND g.ledger_entry_no IS NOT NULL),`+liveaudience.Counts+`
 		FROM live_rooms room
 		JOIN users user ON user.id=room.host_user_id AND user.status=1
 		LEFT JOIN douyin_room_profiles profile ON profile.live_room_id=room.id
@@ -638,7 +639,7 @@ func formatRoom(room Room) map[string]any {
 		"stream":  room.RoomNo, "pull": room.ProviderPage, "flvpull": "",
 		"user_nicename": room.Nickname, "user_nickname": room.Nickname,
 		"title": room.Title, "avatar": room.AvatarURL, "avatar_thumb": room.AvatarURL,
-		"thumb": room.CoverURL, "city": "", "nums": strconv.Itoa(1 + room.virtualCount + room.realCount), "virtual_count": room.virtualCount, "real_count": room.realCount, "hotvotes": "0",
+		"thumb": room.CoverURL, "city": "", "nums": strconv.Itoa(1 + room.virtualCount + room.realCount), "virtual_count": room.virtualCount, "real_count": room.realCount, "hotvotes": strconv.FormatInt(room.giftCoins, 10),
 		"type": "0", "type_val": "", "provider": room.Provider,
 		"provider_room_id": room.ProviderRoomID, "source_page": room.ProviderPage,
 	}
@@ -661,7 +662,7 @@ func scanRoom(row interface{ Scan(...any) error }, withCounts bool) (Room, error
 		&room.Nickname, &room.AvatarURL, &room.CoverURL, &room.updatedAt, &room.profileUpdatedAt, &room.verifiedAt, &room.resolveStatus,
 	}
 	if withCounts {
-		dest = append(dest, &room.virtualCount, &room.realCount)
+		dest = append(dest, &room.giftCoins, &room.virtualCount, &room.realCount)
 	}
 	err := row.Scan(dest...)
 	return room, err

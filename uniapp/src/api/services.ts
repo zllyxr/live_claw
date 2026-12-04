@@ -444,7 +444,7 @@ export function createCoinOrder(
   return firstInfo<RechargeOrder>(service, {
     money: rule.money || "",
     fiat_currency: rule.fiat_currency || "",
-    changeid: rule.id || "",
+    ...(rule.id === "custom" ? { custom_amount: rule.money } : { changeid: rule.id || "" }),
     coin: rule.coin || "",
     client_trace_id: clientTraceId
   });

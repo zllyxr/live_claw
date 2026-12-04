@@ -123,7 +123,17 @@ func New(
 func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Order, error) {
 	request.ClientTraceID = strings.TrimSpace(request.ClientTraceID)
 	request.ClientIP = strings.TrimSpace(request.ClientIP)
-	if request.UserID < 1 || request.ProductID < 1 ||
+	customMinor := int64(0)
+	if request.CustomAmount != "" {
+		amount, ok := customUSDMinor(request.CustomAmount)
+		if !ok || request.ProductID != 0 {
+			return Order{}, ErrInvalidRequest
+		}
+		customMinor = amount
+	} else if request.ProductID < 1 {
+		return Order{}, ErrInvalidRequest
+	}
+	if request.UserID < 1 ||
 		!validClientTraceID(request.ClientTraceID) || len(request.ClientIP) > 45 {
 		return Order{}, ErrInvalidRequest
 	}
@@ -137,7 +147,7 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 		return Order{}, fmt.Errorf("find recharge idempotency key: %w", err)
 	}
 	if found {
-		if existing.ProductID != request.ProductID {
+		if existing.ProductID != request.ProductID || (customMinor > 0 && existing.AmountMinor != customMinor) {
 			return Order{}, ErrIdempotencyReuse
 		}
 		if existing.PaymentURL != "" || existing.Status >= OrderStatusPaid {
@@ -150,16 +160,22 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 	if err != nil {
 		return Order{}, err
 	}
-	product, err := s.loadProduct(ctx, request.ProductID)
-	if err != nil {
-		return Order{}, err
+	var selected product
+	if customMinor > 0 {
+		selected = product{Name: "自定义充值", FiatCurrency: "USD", CurrencyScale: 2,
+			AmountMinor: customMinor, CoinAmount: customMinor / USDCentsPerCoin}
+	} else {
+		selected, err = s.loadProduct(ctx, request.ProductID)
+		if err != nil {
+			return Order{}, err
+		}
 	}
-	if (request.QuotedAmount != "" && !AmountMatchesMinor(request.QuotedAmount, product.AmountMinor, product.CurrencyScale)) ||
-		(request.QuotedCurrency != "" && request.QuotedCurrency != product.FiatCurrency) ||
-		(request.QuotedCoins != "" && !AmountMatchesMinor(request.QuotedCoins, product.CoinAmount, 0)) {
+	if (request.QuotedAmount != "" && !AmountMatchesMinor(request.QuotedAmount, selected.AmountMinor, selected.CurrencyScale)) ||
+		(request.QuotedCurrency != "" && request.QuotedCurrency != selected.FiatCurrency) ||
+		(request.QuotedCoins != "" && !AmountMatchesMinor(request.QuotedCoins, selected.CoinAmount, 0)) {
 		return Order{}, ErrPriceChanged
 	}
-	if err = validateProductForChannel(product, channel); err != nil {
+	if err = validateProductForChannel(selected, channel); err != nil {
 		return Order{}, err
 	}
 	orderNo, err := idgen.New()
@@ -176,7 +192,7 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 	if err != nil {
 		return Order{}, ErrChannelNotReady
 	}
-	productNameSnapshot := strings.TrimSpace(product.Name)
+	productNameSnapshot := strings.TrimSpace(selected.Name)
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO recharge_orders
 			(order_no,user_id,product_id,channel_id,client_trace_id,
@@ -184,10 +200,10 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 			 product_name_snapshot,fiat_currency,currency_scale,amount_minor,
 			 coin_amount,bonus_coin,status,client_ip,provider_payload)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,JSON_OBJECT('client','uniapp','usdt_rate',?))`,
-		orderNo, request.UserID, product.ID, channel.ID, request.ClientTraceID,
+		orderNo, request.UserID, selected.ID, channel.ID, request.ClientTraceID,
 		configSnapshot, providerConfigSnapshotVersion, productNameSnapshot,
-		product.FiatCurrency, product.CurrencyScale, product.AmountMinor,
-		product.CoinAmount, product.BonusCoin, request.ClientIP, fixedRate,
+		selected.FiatCurrency, selected.CurrencyScale, selected.AmountMinor,
+		selected.CoinAmount, selected.BonusCoin, request.ClientIP, fixedRate,
 	)
 	if err != nil {
 		if !isDuplicateKey(err) {
@@ -200,7 +216,7 @@ func (s *Service) CreateRecharge(ctx context.Context, request CreateRequest) (Or
 		if !found {
 			return Order{}, fmt.Errorf("recover concurrent recharge order: %w", ErrOrderNotFound)
 		}
-		if existing.ProductID != request.ProductID {
+		if existing.ProductID != request.ProductID || (customMinor > 0 && existing.AmountMinor != customMinor) {
 			return Order{}, ErrIdempotencyReuse
 		}
 		if existing.PaymentURL != "" || existing.Status >= OrderStatusPaid {
@@ -451,7 +467,7 @@ func (s *Service) loadProduct(ctx context.Context, productID int64) (product, er
 
 func validateProductForChannel(product product, channel channel) error {
 	price, valid := CoinUSDMinor(product.CoinAmount)
-	if !valid || product.ID < 1 || product.Name == "" || len(product.Name) > 100 ||
+	if !valid || product.Name == "" || len(product.Name) > 100 ||
 		product.FiatCurrency != "USD" || product.CurrencyScale != 2 ||
 		product.AmountMinor != price || product.BonusCoin != 0 || product.FiatCurrency != channel.Currency ||
 		product.CurrencyScale != channel.CurrencyScale {

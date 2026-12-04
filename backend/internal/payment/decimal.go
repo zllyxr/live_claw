@@ -12,6 +12,17 @@ const maxDecimalDigits = 64
 
 const USDCentsPerCoin int64 = 10
 
+// Custom deposits must buy a whole number of coins without rounding the USD quote.
+func customUSDMinor(raw string) (int64, bool) {
+	whole, fraction, hasFraction := strings.Cut(raw, ".")
+	if len(raw) > 20 || whole == "" || !asciiDigits(whole) ||
+		(hasFraction && (fraction == "" || len(fraction) > 2 || !asciiDigits(fraction))) {
+		return 0, false
+	}
+	amount, err := decimalToMinor(raw, 2)
+	return amount, err == nil && amount > 0 && amount%USDCentsPerCoin == 0
+}
+
 // CoinUSDMinor returns the exact USD cents for a whole-coin wallet operation.
 func CoinUSDMinor(coins int64) (int64, bool) {
 	if coins < 1 || coins > math.MaxInt64/USDCentsPerCoin {

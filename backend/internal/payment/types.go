@@ -35,6 +35,7 @@ var (
 )
 
 type CreateRequest struct {
+	CustomAmount   string
 	QuotedAmount   string
 	QuotedCurrency string
 	QuotedCoins    string
