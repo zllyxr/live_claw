@@ -1383,6 +1383,7 @@ const messages = {
       "acceptNewOdds": "Chấp nhận tỷ lệ mới và đặt cược",
       "marketSuspended": "Thị trường tạm dừng",
       "updating": "Đang cập nhật",
+      "liveOpen": "Đang nhận cược trực tiếp",
       "displayOnly": "Chỉ hiển thị trực tiếp",
       "liveClosed": "Đã đóng cược trực tiếp",
       "noLiveMarkets": "Không có thị trường trực tiếp",

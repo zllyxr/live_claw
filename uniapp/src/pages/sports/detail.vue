@@ -118,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import { inplayStatusText } from "@/utils/sports";
 import { computed, nextTick, ref, watch } from "vue";
 import { onBackPress, onHide, onLoad, onPullDownRefresh, onShow, onUnload } from "@dcloudio/uni-app";
 import SafeImage from "@/components/SafeImage.vue";
@@ -162,15 +163,7 @@ const betOpen = computed(() => {
   return Number(value) === 1 && (bundle.value?.close_countdown == null || remainingSeconds.value > 0);
 });
 const isLive = computed(() => bundle.value?.phase === "live");
-const liveStateText = computed(() => {
-  if (betOpen.value) return String(bundle.value?.bet_status_text || t("commerce.sportsDetail.inplay"));
-  switch (bundle.value?.inplay_state) {
-    case "suspended": return t("commerce.sportsDetail.marketSuspended");
-    case "stale": return t("commerce.sportsDetail.updating");
-    case "open": return t("commerce.sportsDetail.displayOnly");
-    default: return t("commerce.sportsDetail.liveClosed");
-  }
-});
+const liveStateText = computed(() => inplayStatusText(bundle.value?.inplay_state, bundle.value?.bet_open ?? bundle.value?.bet_enabled));
 const selectedSuspended = computed(() => isSuspended(selectedOption.value));
 const priceChanged = computed(() => {
   const option = selectedOption.value;

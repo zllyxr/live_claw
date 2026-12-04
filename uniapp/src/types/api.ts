@@ -326,6 +326,7 @@ export interface SportsMatch {
   status_text?: string;
   bet_status?: string | number;
   bet_status_text?: string;
+  bet_open?: string | number;
   kickoff_ts?: string | number;
   kickoff_time?: string | number;
   bet_close_ts?: string | number;

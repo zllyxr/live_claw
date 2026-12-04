@@ -400,6 +400,7 @@
             <view class="live-panel-actions">
               <button @tap="openLiveSportsRecords(liveSportsMatch, 'sportsBet')">{{ t("live.betRecords") }}</button>
             </view>
+            <text v-if="liveSportsMarkets?.phase === 'live'" class="live-bet-sub">{{ liveSportsStateText }}</text>
             <view v-for="market in liveSportsMarketList" :key="marketName(market)" class="live-bet-section">
               <text class="live-bet-section-title">{{ marketName(market) }}</text>
               <view class="live-bet-options">
@@ -408,17 +409,17 @@
                   :key="optionId(option)"
                   class="live-bet-option sports"
                   :class="{ active: optionId(liveSportsOption) === optionId(option) }"
-                  :disabled="Number(option.suspended) === 1"
+                  :disabled="!liveSportsBetOpen || Number(option.suspended) === 1"
                   @tap="selectLiveSportsOption(option)"
                 >
                   {{ optionName(option) }} @{{ Number(option.suspended) === 1 ? t("commerce.sportsDetail.suspended") : optionOdds(option) }}
                 </button>
               </view>
             </view>
-            <view v-if="!liveSportsMarketList.length" class="live-native-game-empty">{{ t("live.marketClosed") }}</view>
+            <view v-if="!liveSportsMarketList.length && liveSportsMarkets?.phase !== 'live'" class="live-native-game-empty">{{ t("live.marketClosed") }}</view>
             <view class="live-bet-submit sports">
-              <input v-model="liveSportsAmount" type="number" :placeholder="t('live.amount')" />
-              <button @tap="confirmLiveSportsBet">{{ t("live.confirmBet") }}</button>
+              <input v-model="liveSportsAmount" :disabled="!liveSportsBetOpen" type="number" :placeholder="t('live.amount')" />
+              <button :disabled="!liveSportsBetOpen || !liveSportsOption || liveGameLoading" @tap="confirmLiveSportsBet">{{ t("live.confirmBet") }}</button>
             </view>
           </view>
 
@@ -514,6 +515,7 @@
 </template>
 
 <script setup lang="ts">
+import { inplayStatusText } from "@/utils/sports";
 import { displayUserId } from "@/utils/format";
 import { websocketOrigin, websocketURL } from "@/utils/nativeLiveIM";
 import GiftEffect from "@/components/GiftEffect.vue";
@@ -746,6 +748,8 @@ const liveLotteryGames = computed(() => {
   return games.filter((game) => String(game.category_id || "") === liveLotteryCategory.value);
 });
 const liveLotteryPlays = computed(() => arrayValue(liveLotteryDetail.value, "plays"));
+const liveSportsBetOpen = computed(() => Number(liveSportsMarkets.value?.bet_open ?? liveSportsMarkets.value?.bet_enabled) === 1);
+const liveSportsStateText = computed(() => inplayStatusText(String(liveSportsMarkets.value?.inplay_state || ""), Number(liveSportsBetOpen.value)));
 const liveSportsMarketList = computed(() => firstArray(liveSportsMarkets.value, ["markets", "items", "list"]));
 const liveLotteryOrderList = computed(() => firstArray(liveLotteryRecords.value, ["items", "list", "orders"]));
 const liveSportsOrderList = computed(() => firstArray(liveSportsRecords.value, ["items", "list", "orders"]));
@@ -1926,8 +1930,9 @@ async function openLiveSportsBet(match: SportsMatch) {
   liveSportsAmount.value = "10";
   try {
     liveSportsMarkets.value = await getSportsBetMarkets(matchId);
-    const firstOption = liveSportsMarketList.value.flatMap((market) => marketOptions(market))[0];
-    liveSportsOption.value = firstOption;
+    liveSportsOption.value = liveSportsBetOpen.value
+      ? liveSportsMarketList.value.flatMap(marketOptions).find((item) => Number(item.suspended) !== 1)
+      : undefined;
     liveGameView.value = "sportsBet";
   } catch (error: any) {
     uni.showToast({ title: error?.message || t("live.marketLoadFailed"), icon: "none" });
@@ -2041,7 +2046,7 @@ async function confirmLiveLotteryBet() {
 }
 
 function selectLiveSportsOption(option: Record<string, unknown>) {
-  if (Number(option.suspended) === 1) return;
+  if (!liveSportsBetOpen.value || Number(option.suspended) === 1) return;
   liveSportsOption.value = option;
   liveSportsTrace = undefined;
 }
@@ -2050,6 +2055,7 @@ function selectLiveSportsOption(option: Record<string, unknown>) {
 let liveSportsTrace: { key: string; id: string } | undefined;
 
 async function confirmLiveSportsBet() {
+  if (!liveSportsBetOpen.value || liveGameLoading.value) return;
   const match = liveSportsMatch.value;
   const option = liveSportsOption.value;
   const amount = Number(liveSportsAmount.value);

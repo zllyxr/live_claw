@@ -1,1 +1,0 @@
-import{d as a,V as s,a0 as e,c as t,b as m,a as n}from"./index-CkTTdzNy.js";const r=a({__name:"my",setup:a=>(s(()=>{e({url:"/pages/dynamic/my"})}),(a,s)=>{const e=n;return m(),t(e)})});export{r as default};

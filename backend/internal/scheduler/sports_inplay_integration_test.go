@@ -294,6 +294,66 @@ func TestSportsInplayEndToEndIntegration(t *testing.T) {
 		t.Fatalf("unexpected live bundle: %#v", bundle)
 	}
 
+	// Keep the three public views consistent even if the first preview is
+	// suspended but the second market still has a usable price.
+	setOptions := func(status int, marketCode string) {
+		t.Helper()
+		_, err := rootDB.ExecContext(ctx, `
+			UPDATE sports_market_options o JOIN sports_markets m ON m.id=o.market_id
+			SET o.status=? WHERE m.match_id=? AND m.phase='live' AND (m.market_code=? OR ?='')`,
+			status, matchID, marketCode, marketCode)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkViews := func(wantState, wantOpen string) {
+		t.Helper()
+		list, err := service.Home(ctx, "live", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed map[string]any
+		for _, row := range list["matches"].([]map[string]any) {
+			if row["match_id"] == publicID {
+				listed = row
+				break
+			}
+		}
+		detail, err := service.MatchDetail(ctx, publicID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle, err := service.MatchMarkets(ctx, publicID, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range []map[string]any{listed, detail["match"].(map[string]any), bundle, bundle["match"].(map[string]any)} {
+			if view["inplay_state"] != wantState || view["bet_open"] != wantOpen || view["bet_status_text"] != bundle["bet_status_text"] {
+				t.Fatalf("inconsistent market availability: want %s/%s, got %v", wantState, wantOpen, view)
+			}
+		}
+	}
+	checkViews("open", "1")
+	service.ConfigureInplay(sports.InplayConfig{Display: true, Betting: false, StaleAfter: 90 * time.Second})
+	checkViews("display_only", "0")
+	service.ConfigureInplay(sports.InplayConfig{Display: true, Betting: true, StaleAfter: 90 * time.Second})
+	setOptions(2, "LIVE_MATCH_RESULT")
+	checkViews("open", "1")
+	setOptions(2, "LIVE_TOTAL_GOALS")
+	checkViews("suspended", "0")
+	setOptions(0, "")
+	checkViews("no_markets", "0")
+	setOptions(1, "")
+	if _, err = rootDB.ExecContext(ctx, `UPDATE sports_matches SET live_quote_updated_at=NOW()-INTERVAL 5 MINUTE WHERE id=?`, matchID); err != nil {
+		t.Fatal(err)
+	}
+	checkViews("stale", "0")
+	if _, err = bet("stale-upstream-"+suffix, home.id, "1", 100); errorCode(err) != 1014 || available() != startingBalance {
+		t.Fatalf("a fresh poll with an expired upstream price must not reserve funds: %v", err)
+	}
+	applySnapshot(base)
+	checkViews("open", "1")
+
 	// 4. A request without the confirmed version (older client) is refused.
 	if _, err = bet("old-client-"+suffix, home.id, "", 100); errorCode(err) != 1013 {
 		t.Fatalf("missing version must be refused with 1013, got %v", err)

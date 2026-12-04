@@ -189,20 +189,15 @@ func (s *Service) Home(
 	matches := make([]map[string]any, 0, 32)
 	upcoming := make([]map[string]any, 0, 32)
 	records := make(map[int64]matchRecord, 32)
-	formattedByID := make(map[int64]map[string]any)
+	orderedIDs := make([]int64, 0, 32)
 	competitionSet := make(map[string]struct{})
 	for rows.Next() {
 		match, scanErr := scanMatch(rows)
 		if scanErr != nil {
 			return nil, scanErr
 		}
-		formatted := s.formatMatch(match, now)
-		matches = append(matches, formatted)
 		records[match.ID] = match
-		formattedByID[match.ID] = formatted
-		if !isLiveStatus(match.Status) {
-			upcoming = append(upcoming, formatted)
-		}
+		orderedIDs = append(orderedIDs, match.ID)
 		if match.CompetitionType != "" {
 			competitionSet[match.CompetitionType] = struct{}{}
 		}
@@ -213,17 +208,23 @@ func (s *Service) Home(
 	if err = rows.Close(); err != nil {
 		return nil, err
 	}
-	marketPreviews, marketCounts, err := s.marketPreviews(ctx, records, now)
+	marketPreviews, availability, err := s.marketPreviews(ctx, records, now)
 	if err != nil {
 		return nil, err
 	}
-	for matchID, formatted := range formattedByID {
+	for _, matchID := range orderedIDs {
+		match := records[matchID]
+		formatted := s.formatMatch(match, now, availability[matchID])
 		preview := marketPreviews[matchID]
 		if preview == nil {
 			preview = []map[string]any{}
 		}
 		formatted["markets"] = preview
-		formatted["market_count"] = marketCounts[matchID]
+		formatted["market_count"] = availability[matchID].count
+		matches = append(matches, formatted)
+		if !isLiveStatus(match.Status) {
+			upcoming = append(upcoming, formatted)
+		}
 	}
 	competitions := make([]map[string]any, 0, len(competitionSet))
 	for key := range competitionSet {
@@ -258,12 +259,12 @@ func (s *Service) MatchDetail(ctx context.Context, rawMatchID string) (map[strin
 		return nil, err
 	}
 	now := s.now()
-	markets, err := s.markets(ctx, match, now)
+	markets, availability, err := s.markets(ctx, match, now)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{
-		"match": s.formatMatch(match, now), "markets": markets,
+		"match": s.formatMatch(match, now, availability), "markets": markets,
 		"server_time": strconv.FormatInt(now.Unix(), 10),
 		"timezone":    "Asia/Shanghai", "timezone_offset": "28800",
 	}, nil
@@ -282,7 +283,7 @@ func (s *Service) MatchMarkets(
 		return nil, err
 	}
 	now := s.now()
-	markets, err := s.markets(ctx, match, now)
+	markets, availability, err := s.markets(ctx, match, now)
 	if err != nil {
 		return nil, err
 	}
@@ -294,19 +295,14 @@ func (s *Service) MatchMarkets(
 	if err != nil {
 		return nil, err
 	}
+	formatted := s.formatMatch(match, now, availability)
 	if s.liveView(match) {
-		state := s.inplayState(match, now)
-		betOpen := state == inplayOpen && s.inplay.Betting
-		statusText := inplayStateText(state)
-		if state == inplayOpen && !s.inplay.Betting {
-			statusText = "滚球仅展示"
-		}
 		return map[string]any{
-			"match": s.formatMatch(match, now), "markets": markets,
+			"match": formatted, "markets": markets,
 			"phase":       "live",
-			"bet_enabled": boolNumber(betOpen), "bet_open": boolNumber(betOpen),
-			"bet_status_text": statusText,
-			"inplay_state":    state,
+			"bet_enabled": formatted["bet_open"], "bet_open": formatted["bet_open"],
+			"bet_status_text": formatted["bet_status_text"],
+			"inplay_state":    formatted["inplay_state"],
 			"quote_time":      nullableUnix(match.LiveReceivedAt),
 			"refresh_seconds": strconv.Itoa(s.refreshSeconds("live")),
 			"coin":            strconv.FormatInt(balance.Available, 10),
@@ -320,7 +316,7 @@ func (s *Service) MatchMarkets(
 		betStatusText = "可投注"
 	}
 	return map[string]any{
-		"match": s.formatMatch(match, now), "markets": markets,
+		"match": formatted, "markets": markets,
 		"phase":       "prematch",
 		"bet_enabled": boolNumber(betOpen), "bet_open": boolNumber(betOpen),
 		"bet_status_text": betStatusText,
@@ -402,7 +398,8 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 			       opt.odds_scaled,opt.quote_version,opt.status
 			FROM sports_market_options opt
 			JOIN sports_markets market ON market.id=opt.market_id AND market.status=1
-			WHERE opt.id=? AND opt.status IN (1,2) AND market.match_id=?`,
+			WHERE opt.id=? AND opt.status IN (1,2) AND market.match_id=?
+			  AND (market.phase<>'live' OR opt.odds_scaled>1000000)`,
 			optionID, match.ID,
 		).Scan(
 			&option.ID, &option.MarketID, &option.MarketCode, &option.Phase, &option.Name,
@@ -564,7 +561,7 @@ func (s *Service) PlaceBet(ctx context.Context, request BetRequest) (map[string]
 			}
 			return failAfterHold(err)
 		}
-		if marketStatus != 1 || currentPhase != option.Phase || optionStatus == 0 {
+		if marketStatus != 1 || currentPhase != option.Phase || optionStatus == 0 || (live && currentOdds <= 1_000_000) {
 			_ = insertTx.Rollback()
 			return failAfterHold(&Error{Code: 1007, Message: "盘口已变化，请重新下注"})
 		}
@@ -858,12 +855,13 @@ type matchRecord struct {
 	LiveElapsed     sql.NullInt64
 	LiveFeedState   int
 	LiveReceivedAt  sql.NullTime
+	LiveQuoteAt     sql.NullTime
 }
 
 const matchColumns = `id,public_match_id,competition,competition_type,home_name,away_name,
 	home_logo_url,away_logo_url,kickoff_at,bet_close_at,
 	home_score,away_score,match_status,bet_status,min_bet,max_bet,settle_status,
-	live_period,live_elapsed,live_feed_state,live_quote_received_at`
+	live_period,live_elapsed,live_feed_state,live_quote_received_at,live_quote_updated_at`
 
 type scanner interface {
 	Scan(...any) error
@@ -876,7 +874,7 @@ func scanMatch(row scanner) (matchRecord, error) {
 		&result.HomeName, &result.AwayName, &result.HomeLogo, &result.AwayLogo,
 		&result.KickoffAt, &result.BetCloseAt, &result.HomeScore, &result.AwayScore,
 		&result.Status, &result.BetStatus, &result.MinBet, &result.MaxBet, &result.SettleStatus,
-		&result.LivePeriod, &result.LiveElapsed, &result.LiveFeedState, &result.LiveReceivedAt,
+		&result.LivePeriod, &result.LiveElapsed, &result.LiveFeedState, &result.LiveReceivedAt, &result.LiveQuoteAt,
 	)
 	return result, err
 }
@@ -917,11 +915,17 @@ func (s *Service) liveView(match matchRecord) bool {
 	return s.inplay.Display && match.Status != "NS"
 }
 
+type marketAvailability struct {
+	count           int
+	hasActiveOption bool
+}
+
 func (s *Service) markets(
 	ctx context.Context,
 	match matchRecord,
 	now time.Time,
-) ([]map[string]any, error) {
+) ([]map[string]any, marketAvailability, error) {
+	var availability marketAvailability
 	phase := "prematch"
 	state := ""
 	if s.liveView(match) {
@@ -933,12 +937,12 @@ func (s *Service) markets(
 		       opt.id,opt.option_code,opt.name,opt.odds_scaled,opt.quote_version,opt.status
 		FROM sports_markets market
 		JOIN sports_market_options opt ON opt.market_id=market.id AND opt.status IN (1,2)
-		WHERE market.match_id=? AND market.status=1 AND market.phase=?
+		WHERE market.match_id=? AND market.status=1 AND market.phase=? AND (market.phase<>'live' OR opt.odds_scaled>1000000)
 		ORDER BY market.sort_order DESC,market.id,opt.id`,
 		match.ID, phase,
 	)
 	if err != nil {
-		return nil, err
+		return nil, availability, err
 	}
 	defer rows.Close()
 	items := make([]map[string]any, 0, 8)
@@ -951,11 +955,12 @@ func (s *Service) markets(
 			&marketID, &marketCode, &marketName, &rule,
 			&optionID, &optionCode, &optionName, &oddsScaled, &quoteVersion, &optionStatus,
 		); err != nil {
-			return nil, err
+			return nil, availability, err
 		}
 		if phase == "prematch" && optionStatus != 1 {
 			continue
 		}
+		availability.hasActiveOption = availability.hasActiveOption || optionStatus == 1
 		index, exists := indexes[marketID]
 		if !exists {
 			index = len(items)
@@ -972,7 +977,8 @@ func (s *Service) markets(
 			phase == "live" && (optionStatus != 1 || state != inplayOpen),
 		))
 	}
-	return items, rows.Err()
+	availability.count = len(items)
+	return items, availability, rows.Err()
 }
 
 func formatOption(
@@ -1009,11 +1015,11 @@ func (s *Service) marketPreviews(
 	ctx context.Context,
 	records map[int64]matchRecord,
 	now time.Time,
-) (map[int64][]map[string]any, map[int64]int, error) {
+) (map[int64][]map[string]any, map[int64]marketAvailability, error) {
 	previews := make(map[int64][]map[string]any, len(records))
-	counts := make(map[int64]int, len(records))
+	availability := make(map[int64]marketAvailability, len(records))
 	if len(records) == 0 {
-		return previews, counts, nil
+		return previews, availability, nil
 	}
 	placeholders := strings.TrimRight(strings.Repeat("?,", len(records)), ",")
 	args := make([]any, 0, len(records))
@@ -1027,7 +1033,7 @@ func (s *Service) marketPreviews(
 		FROM sports_markets market
 		JOIN sports_market_options option_item
 		  ON option_item.market_id=market.id AND option_item.status IN (1,2)
-		WHERE market.status=1 AND market.match_id IN (`+placeholders+`)
+		WHERE market.status=1 AND (market.phase<>'live' OR option_item.odds_scaled>1000000) AND market.match_id IN (`+placeholders+`)
 		ORDER BY market.match_id,
 		         (market.market_code IN ('MATCH_RESULT','LIVE_MATCH_RESULT')) DESC,
 		         market.sort_order DESC,market.id,option_item.id`,
@@ -1057,10 +1063,13 @@ func (s *Service) marketPreviews(
 		if phase != wantPhase || (phase == "prematch" && optionStatus != 1) {
 			continue
 		}
+		summary := availability[matchID]
+		summary.hasActiveOption = summary.hasActiveOption || optionStatus == 1
 		if _, counted := countedMarkets[marketID]; !counted {
 			countedMarkets[marketID] = struct{}{}
-			counts[matchID]++
+			summary.count++
 		}
+		availability[matchID] = summary
 		if existing, ok := selectedMarket[matchID]; ok && existing != marketID {
 			continue
 		}
@@ -1082,7 +1091,7 @@ func (s *Service) marketPreviews(
 			phase == "live" && (optionStatus != 1 || state != inplayOpen),
 		))
 	}
-	return previews, counts, rows.Err()
+	return previews, availability, rows.Err()
 }
 
 func (s *Service) orderByTrace(ctx context.Context, userID int64, traceID string) (map[string]any, error) {
@@ -1192,7 +1201,7 @@ func (s *Service) orderByID(ctx context.Context, orderID int64) (map[string]any,
 	}, rows.Err()
 }
 
-func (s *Service) formatMatch(match matchRecord, now time.Time) map[string]any {
+func (s *Service) formatMatch(match matchRecord, now time.Time, markets marketAvailability) map[string]any {
 	formatted := formatMatch(match, now)
 	if match.LivePeriod != "" && match.Status != "NS" {
 		formatted["live_period"] = match.LivePeriod
@@ -1204,7 +1213,8 @@ func (s *Service) formatMatch(match matchRecord, now time.Time) map[string]any {
 		formatted["live_minute"] = strconv.FormatInt(match.LiveElapsed.Int64, 10)
 	}
 	if s.liveView(match) {
-		state := s.inplayState(match, now)
+		state := s.inplayMarketState(match, now, markets)
+		formatted["bet_open"] = boolNumber(state == inplayOpen)
 		formatted["inplay_state"] = state
 		formatted["inplay_state_text"] = inplayStateText(state)
 		formatted["bet_status_text"] = inplayStateText(state)
@@ -1357,10 +1367,12 @@ func max64(left, right int64) int64 {
 }
 
 const (
-	inplayOpen      = "open"
-	inplaySuspended = "suspended"
-	inplayStale     = "stale"
-	inplayClosed    = "closed"
+	inplayOpen        = "open"
+	inplaySuspended   = "suspended"
+	inplayStale       = "stale"
+	inplayClosed      = "closed"
+	inplayNoMarkets   = "no_markets"
+	inplayDisplayOnly = "display_only"
 )
 
 // inplayState decides whether in-play quotes of a started match may be used.
@@ -1385,8 +1397,30 @@ func (s *Service) inplayState(match matchRecord, now time.Time) string {
 	default:
 		return inplayClosed
 	}
-	if !match.LiveReceivedAt.Valid || now.Sub(match.LiveReceivedAt.Time) > s.inplay.StaleAfter {
+	// A successful poll may replay the same old upstream snapshot.
+	if !match.LiveReceivedAt.Valid || now.Sub(match.LiveReceivedAt.Time) > s.inplay.StaleAfter ||
+		!match.LiveQuoteAt.Valid || now.Sub(match.LiveQuoteAt.Time) > s.inplay.StaleAfter ||
+		match.LiveQuoteAt.Time.After(now.Add(s.inplay.StaleAfter)) {
 		return inplayStale
+	}
+	return inplayOpen
+}
+
+// A feed can report an open fixture even when both supported markets have
+// been withdrawn. Use all visible options, including those outside the preview.
+func (s *Service) inplayMarketState(match matchRecord, now time.Time, markets marketAvailability) string {
+	state := s.inplayState(match, now)
+	if markets.count == 0 && match.SettleStatus == 0 && isLiveStatus(match.Status) {
+		return inplayNoMarkets
+	}
+	if state != inplayOpen {
+		return state
+	}
+	if !markets.hasActiveOption {
+		return inplaySuspended
+	}
+	if !s.inplay.Betting {
+		return inplayDisplayOnly
 	}
 	return inplayOpen
 }
@@ -1394,7 +1428,11 @@ func (s *Service) inplayState(match matchRecord, now time.Time) string {
 func inplayStateText(state string) string {
 	switch state {
 	case inplayOpen:
-		return "滚球中"
+		return "滚球可投注"
+	case inplayNoMarkets:
+		return "暂无滚球盘口"
+	case inplayDisplayOnly:
+		return "滚球仅展示"
 	case inplaySuspended:
 		return "暂停"
 	case inplayStale:

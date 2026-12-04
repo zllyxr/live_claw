@@ -62,7 +62,7 @@
           </view>
           <view class="score-main">
             <text class="score" :class="{ upcoming: !matchHasStarted(match) }">{{ scoreText(match) }}</text>
-            <text v-if="match.inplay_state_text" class="score-sub inplay" :class="match.inplay_state">{{ inplayText(match) }}</text>
+            <text v-if="match.inplay_state_text" class="score-sub inplay" :class="match.inplay_state">{{ inplayStatusText(match.inplay_state, match.bet_open) }}</text>
             <text v-else class="score-sub">{{ match.kickoff_text || match.kickoff_time_text || match.match_time || "" }}</text>
           </view>
           <view class="team-block">
@@ -110,6 +110,7 @@ import type { SportsHome, SportsMatch } from "@/types/api";
 import { absolutizeUrl } from "@/utils/url";
 import { openSportsDetail } from "@/utils/navigation";
 import { requireLogin } from "@/utils/session";
+import { inplayStatusText } from "@/utils/sports";
 import { useI18n } from "@/i18n";
 
 const { locale, t } = useI18n();
@@ -253,15 +254,6 @@ function isLiveText(text?: string) {
   const value = String(text || "");
   return value.includes("进行") || value.includes("上半") || value.includes("下半") || value.includes("中场") ||
     value.toUpperCase().includes("LIVE");
-}
-
-function inplayText(match: SportsMatch) {
-  switch (match.inplay_state) {
-    case "open": return t("commerce.sportsDetail.inplay");
-    case "suspended": return t("commerce.sportsDetail.suspended");
-    case "stale": return t("commerce.sportsDetail.updating");
-    default: return t("commerce.sportsDetail.liveClosed");
-  }
 }
 
 function tabName(tab: { key: string; name?: string }) {
