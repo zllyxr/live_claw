@@ -38,6 +38,7 @@ func withdrawPost(w http.ResponseWriter, r *http.Request) bool {
 
 type withdrawPINState struct {
 	hash, loginHash, loginAlgorithm string
+	password                        sql.NullString
 	failures                        int
 }
 
@@ -49,9 +50,9 @@ func (s *Server) lockWithdrawPIN(w http.ResponseWriter, r *http.Request, userID 
 	}
 	tx, err := s.db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err == nil {
-		err = tx.QueryRowContext(r.Context(), `SELECT COALESCE(withdraw_pin_hash,''),password_hash,password_algo,
+		err = tx.QueryRowContext(r.Context(), `SELECT COALESCE(withdraw_pin_hash,''),withdraw_password,password_hash,password_algo,
    IF(withdraw_pin_window_until>CURRENT_TIMESTAMP(3),withdraw_pin_failures,0)
-   FROM users WHERE id=? AND status=1 FOR UPDATE`, userID).Scan(&p.hash, &p.loginHash, &p.loginAlgorithm, &p.failures)
+   FROM users WHERE id=? AND status=1 FOR UPDATE`, userID).Scan(&p.hash, &p.password, &p.loginHash, &p.loginAlgorithm, &p.failures)
 	}
 	if err != nil {
 		if tx != nil {
@@ -84,16 +85,25 @@ func recordWithdrawPINFailure(w http.ResponseWriter, r *http.Request, tx *sql.Tx
 }
 
 func (s *Server) checkWithdrawPIN(w http.ResponseWriter, r *http.Request, tx *sql.Tx, p withdrawPINState, userID int64, pin string) bool {
-	if p.hash == "" {
+	if !p.password.Valid && p.hash == "" {
 		writeCompat(w, 409, "请先设置交易密码", nil)
 		return false
 	}
-	if !adminauth.VerifyPassword(p.hash, s.withdrawPINSecret(userID, pin)) {
+	valid := false
+	if p.password.Valid {
+		valid = hmac.Equal([]byte(p.password.String), []byte(pin))
+	} else {
+		valid = adminauth.VerifyPassword(p.hash, s.withdrawPINSecret(userID, pin))
+	}
+	if !valid {
 		recordWithdrawPINFailure(w, r, tx, userID, p.failures, "交易密码错误")
 		return false
 	}
-	if p.failures > 0 {
-		if _, err := tx.ExecContext(r.Context(), `UPDATE users SET withdraw_pin_failures=0,withdraw_pin_window_until=NULL WHERE id=?`, userID); err != nil {
+	// Migrate only verified legacy credentials, within the caller's transaction.
+	// Failed operations roll back the migration along with their other changes.
+	if !p.password.Valid || p.hash != "" || p.failures > 0 {
+		if _, err := tx.ExecContext(r.Context(), `UPDATE users SET withdraw_password=?,withdraw_pin_hash=NULL,
+  withdraw_pin_failures=0,withdraw_pin_window_until=NULL WHERE id=?`, pin, userID); err != nil {
 			writeCompat(w, 500, "校验交易密码失败", nil)
 			return false
 		}
@@ -116,7 +126,7 @@ func (s *Server) compatSetWithdrawPIN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if p.hash == "" {
+	if !p.password.Valid && p.hash == "" {
 		pass := r.PostFormValue("login_password")
 		if pass == "" || len(pass) > 512 {
 			writeCompat(w, 400, "请输入登录密码", nil)
@@ -136,10 +146,8 @@ func (s *Server) compatSetWithdrawPIN(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hash, err := adminauth.HashPassword(s.withdrawPINSecret(userID, next))
-	if err == nil {
-		_, err = tx.ExecContext(r.Context(), `UPDATE users SET withdraw_pin_hash=?,withdraw_pin_failures=0,withdraw_pin_window_until=NULL WHERE id=?`, hash, userID)
-	}
+	_, err := tx.ExecContext(r.Context(), `UPDATE users SET withdraw_password=?,withdraw_pin_hash=NULL,
+  withdraw_pin_failures=0,withdraw_pin_window_until=NULL WHERE id=?`, next, userID)
 	if err != nil || tx.Commit() != nil {
 		writeCompat(w, 500, "保存交易密码失败", nil)
 		return

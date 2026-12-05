@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -106,6 +107,9 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		s.compat(w, req)
+		if strings.Contains(w.Body.String(), "withdraw_password") || strings.Contains(w.Body.String(), "withdraw_pin_hash") {
+			t.Error("credential storage field exposed in API response")
+		}
 		var result struct{ Data response }
 		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 			return response{Code: -1, Msg: err.Error()}
@@ -130,6 +134,18 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	set := func(proofKey, proof, next string) response {
 		return post("User.setWithdrawPin", map[string]string{proofKey: proof, "new_pin": next})
 	}
+	checkStored := func(wantPassword, wantHash string) {
+		t.Helper()
+		var stored, legacy sql.NullString
+		var loginHash string
+		if err := db.QueryRow("SELECT withdraw_password,withdraw_pin_hash,password_hash FROM users WHERE id=?", uid).Scan(&stored, &legacy, &loginHash); err != nil {
+			t.Fatal("cannot read credential storage")
+		}
+		if stored.Valid != (wantPassword != "") || stored.String != wantPassword ||
+			legacy.Valid != (wantHash != "") || legacy.String != wantHash || loginHash != encoded {
+			t.Fatal("unexpected credential storage or changed login hash")
+		}
+	}
 	expect(order("", "10", fixture), 400)
 	expect(order(pin, "10", fixture), 409)
 	expect(call("GET", "User.setWithdrawPin", map[string]string{"new_pin": pin, "login_password": password}), 405)
@@ -141,10 +157,7 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	if v := expect(post("User.getProfit", nil), 0).Info[0]["has_withdraw_pin"]; v != true {
 		t.Fatal("missing PIN status")
 	}
-	var hash string
-	if err := db.QueryRow("SELECT withdraw_pin_hash FROM users WHERE id=?", uid).Scan(&hash); err != nil || !strings.HasPrefix(hash, "$argon2id$") || adminauth.VerifyPassword(hash, pin) {
-		t.Fatal("unexpected stored credential")
-	}
+	checkStored(pin, "")
 	for i := 1; i <= 5; i++ {
 		want := 403
 		if i == 5 {
@@ -161,9 +174,30 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	expect(order(pin, "10", fixture), 403)
 	next := strings.Repeat("🔐", 12) + " Aa!"
 	expect(set("old_pin", mixed, next), 0)
+	checkStored(next, "")
 	expect(order(mixed, "10", fixture), 403)
 	expect(order(strings.Repeat("z", 17), "10", fixture), 400)
+	// Existing hashes cannot be converted without the user's verified input.
+	legacyHash, err := adminauth.HashPassword(s.withdrawPINSecret(uid, next))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLegacy := func() {
+		t.Helper()
+		if _, err := db.Exec(`UPDATE users SET withdraw_password=NULL,withdraw_pin_hash=?,
+ withdraw_pin_failures=0,withdraw_pin_window_until=NULL WHERE id=?`, legacyHash, uid); err != nil {
+			t.Fatal("cannot prepare legacy credential")
+		}
+	}
+	seedLegacy()
+	if v := expect(post("User.getProfit", nil), 0).Info[0]["has_withdraw_pin"]; v != true {
+		t.Fatal("missing legacy PIN status")
+	}
+	expect(set("login_password", password, pin), 409)
+	expect(order(mixed, "10", fixture), 403)
+	checkStored("", legacyHash)
 	expect(order(next, "101", fixture), 400)
+	checkStored("", legacyHash)
 	// Simulate an order write failure after the hold is placed within the transaction.
 	trigger := "withdraw_pin_fail_" + fixture
 	_, err = db.Exec("CREATE TRIGGER " + trigger + " BEFORE INSERT ON withdraw_orders FOR EACH ROW BEGIN IF NEW.user_id=" +
@@ -173,12 +207,14 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	}
 	defer db.Exec("DROP TRIGGER IF EXISTS " + trigger)
 	expect(order(next, "10", "qa-reject-order"), 500)
+	checkStored("", legacyHash)
 	results := make(chan response, 2)
 	for i := 0; i < 2; i++ {
 		go func() { results <- order(next, "10", fixture) }()
 	}
 	first := expect(<-results, 0)
 	second := expect(<-results, 0)
+	checkStored(next, "")
 	for _, receipt := range []response{first, second} {
 		if receipt.Info[0]["currency"] != "USD" || receipt.Info[0]["money"] != "1.00" {
 			t.Fatal("incorrect withdrawal receipt", receipt.Info[0])
@@ -203,4 +239,22 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	if available != 90 || frozen != 10 || orders != 1 || holds != 1 || entries != 1 {
 		t.Fatalf("incorrect wallet state %d %d %d %d %d", available, frozen, orders, holds, entries)
 	}
+	// Changing a legacy password also migrates it; spaces, case and UTF-8 are exact.
+	seedLegacy()
+	const exact = " Aa%+中! "
+	expect(set("old_pin", next, exact), 0)
+	checkStored(exact, "")
+	expect(set("old_pin", strings.TrimSpace(exact), pin), 403)
+	expect(set("old_pin", strings.ToLower(exact), pin), 403)
+	checkStored(exact, "")
+	// A stale legacy column must never override the current plaintext password.
+	if _, err := db.Exec("UPDATE users SET withdraw_pin_hash=? WHERE id=?", legacyHash, uid); err != nil {
+		t.Fatal("cannot prepare stale legacy credential")
+	}
+	expect(set("old_pin", next, pin), 403)
+	const hashLike = "$argon2id$abc"
+	expect(set("old_pin", exact, hashLike), 0)
+	checkStored(hashLike, "")
+	expect(set("old_pin", hashLike, pin), 0)
+	checkStored(pin, "")
 }

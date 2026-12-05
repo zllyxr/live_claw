@@ -275,12 +275,17 @@ func TestUserManagementIntegration(t *testing.T) {
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || len(response.Data.Items) != 1 ||
 			response.Data.Items[0]["has_withdraw_password"] != want ||
-			strings.Contains(w.Body.String(), "withdraw_pin_hash") || strings.Contains(w.Body.String(), originalHash) {
+			strings.Contains(w.Body.String(), "withdraw_pin_hash") || strings.Contains(w.Body.String(), originalHash) ||
+			strings.Contains(w.Body.String(), `"withdraw_password"`) || strings.Contains(w.Body.String(), "PlainFixture!9") {
 			t.Fatal("unexpected transaction password status response")
 		}
 	}
 	checkPasswordStatus(false)
 	if _, err = db.ExecContext(ctx, "UPDATE users SET withdraw_pin_hash=? WHERE id=?", originalHash, userID); err != nil {
+		t.Fatal(err)
+	}
+	checkPasswordStatus(true)
+	if _, err = db.ExecContext(ctx, "UPDATE users SET withdraw_pin_hash=NULL,withdraw_password=? WHERE id=?", "PlainFixture!9", userID); err != nil {
 		t.Fatal(err)
 	}
 	checkPasswordStatus(true)

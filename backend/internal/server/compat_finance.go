@@ -354,7 +354,7 @@ func (s *Server) compatGetProfit(w http.ResponseWriter, r *http.Request) {
 	var available, frozen int64
 	var hasPIN bool
 	if err := s.db.QueryRowContext(r.Context(), `
-		SELECT w.available,w.frozen,(u.withdraw_pin_hash IS NOT NULL)
+		SELECT w.available,w.frozen,(u.withdraw_password IS NOT NULL OR u.withdraw_pin_hash IS NOT NULL)
 		FROM wallet_accounts w JOIN users u ON u.id=w.user_id WHERE w.user_id=? AND w.currency='COIN'`, userID,
 	).Scan(&available, &frozen, &hasPIN); err != nil {
 		writeCompat(w, 500, "读取提现余额失败", nil)

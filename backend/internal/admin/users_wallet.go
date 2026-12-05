@@ -91,7 +91,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		       app_user.last_login_at,app_user.created_at,
 		       app_user.avatar_asset_id,app_user.background_asset_id,
 		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.recharge_vip_level,app_user.vip_level,app_user.official_verified,
-            app_user.withdraw_pin_hash IS NOT NULL ` + joins + `
+            (app_user.withdraw_password IS NOT NULL OR app_user.withdraw_pin_hash IS NOT NULL) ` + joins + `
 		LEFT JOIN wallet_accounts wallet ON wallet.user_id=app_user.id AND wallet.currency='COIN'
 		LEFT JOIN media_assets avatar ON avatar.id=app_user.avatar_asset_id AND avatar.bucket='claw-public' AND avatar.status=1
 		LEFT JOIN media_assets background ON background.id=app_user.background_asset_id AND background.bucket='claw-public' AND background.status=1 ` + where + `
