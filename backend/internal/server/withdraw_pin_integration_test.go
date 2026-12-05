@@ -21,6 +21,25 @@ import (
 	"github.com/zllyxr/live_claw/backend/migrations"
 )
 
+func TestTransactionPasswordLength(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{"012345", true}, {"aB!9 界", true}, {strings.Repeat("🔐", 16), true},
+		{"", false}, {"12345", false}, {strings.Repeat("字", 17), false},
+		{"12345\n", false}, {"12345\r", false}, {string([]byte{1, 2, 3, 4, 5, 0xff}), false},
+	} {
+		if validWithdrawPIN(tc.value) != tc.valid {
+			t.Errorf("wrong validation for input of %d bytes", len(tc.value))
+		}
+	}
+	s := Server{dataKey: "compatibility-test-key"}
+	if got := s.withdrawPINSecret(42, "012345"); got != "22f7212be51339a1c6db42fe88a086e029bfd0802d0cff1459e66ad96516dd00" {
+		t.Fatal("legacy credential input changed")
+	}
+}
+
 func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	setupDSN, runtimeDSN := os.Getenv("CLAW_TEST_MYSQL_DSN"), os.Getenv("CLAW_TEST_API_MYSQL_DSN")
 	if setupDSN == "" || runtimeDSN == "" {
@@ -114,7 +133,8 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	expect(order("", "10", fixture), 400)
 	expect(order(pin, "10", fixture), 409)
 	expect(call("GET", "User.setWithdrawPin", map[string]string{"new_pin": pin, "login_password": password}), 405)
-	expect(set("login_password", password, "12345a"), 400)
+	expect(set("login_password", password, "12345"), 400)
+	expect(set("login_password", password, strings.Repeat("界", 17)), 400)
 	expect(set("login_password", "incorrect", pin), 403)
 	expect(set("login_password", password, pin), 0)
 	expect(set("login_password", password, "654321"), 409)
@@ -136,9 +156,13 @@ func TestWithdrawalPINRuntimeIntegration(t *testing.T) {
 	if _, err = db.Exec("UPDATE users SET withdraw_pin_window_until=NOW()-INTERVAL 1 SECOND WHERE id=?", uid); err != nil {
 		t.Fatal(err)
 	}
-	expect(set("old_pin", pin, "005678"), 0)
+	const mixed = "aB%+中!"
+	expect(set("old_pin", pin, mixed), 0)
 	expect(order(pin, "10", fixture), 403)
-	const next = "005678"
+	next := strings.Repeat("🔐", 12) + " Aa!"
+	expect(set("old_pin", mixed, next), 0)
+	expect(order(mixed, "10", fixture), 403)
+	expect(order(strings.Repeat("z", 17), "10", fixture), 400)
 	expect(order(next, "101", fixture), 400)
 	// Simulate an order write failure after the hold is placed within the transaction.
 	trigger := "withdraw_pin_fail_" + fixture

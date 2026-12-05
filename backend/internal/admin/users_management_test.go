@@ -264,6 +264,26 @@ func TestUserManagementIntegration(t *testing.T) {
 	}
 
 	handler := &Handler{db: db}
+	checkPasswordStatus := func(want bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.listUsers(w, httptest.NewRequest("GET", "/admin/api/users?q=managed_"+suffix, nil))
+		var response struct {
+			Data struct {
+				Items []map[string]any `json:"items"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || len(response.Data.Items) != 1 ||
+			response.Data.Items[0]["has_withdraw_password"] != want ||
+			strings.Contains(w.Body.String(), "withdraw_pin_hash") || strings.Contains(w.Body.String(), originalHash) {
+			t.Fatal("unexpected transaction password status response")
+		}
+	}
+	checkPasswordStatus(false)
+	if _, err = db.ExecContext(ctx, "UPDATE users SET withdraw_pin_hash=? WHERE id=?", originalHash, userID); err != nil {
+		t.Fatal(err)
+	}
+	checkPasswordStatus(true)
 	adminUser := adminauth.Admin{ID: adminID, Username: "integration-admin"}
 	run := func(path string, targetID int64, body map[string]any, endpoint http.HandlerFunc) *httptest.ResponseRecorder {
 		t.Helper()

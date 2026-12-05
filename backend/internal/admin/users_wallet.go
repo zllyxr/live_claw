@@ -22,6 +22,7 @@ type adminUserListItem struct {
 	RechargeVIPLevel  int    `json:"recharge_vip_level"`
 	VIPLevel          int    `json:"vip_level"`
 	OfficialVerified  bool   `json:"official_verified"`
+	WithdrawPassSet   bool   `json:"has_withdraw_password"`
 	AvatarID          string `json:"avatar_asset_id"`
 	BackgroundID      string `json:"background_asset_id"`
 	AvatarURL         string `json:"avatar_url"`
@@ -89,7 +90,8 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(wallet.available,0),COALESCE(wallet.frozen,0),
 		       app_user.last_login_at,app_user.created_at,
 		       app_user.avatar_asset_id,app_user.background_asset_id,
-		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.recharge_vip_level,app_user.vip_level,app_user.official_verified ` + joins + `
+		       COALESCE(avatar.object_key,''),COALESCE(background.object_key,''),app_user.recharge_vip_level,app_user.vip_level,app_user.official_verified,
+            app_user.withdraw_pin_hash IS NOT NULL ` + joins + `
 		LEFT JOIN wallet_accounts wallet ON wallet.user_id=app_user.id AND wallet.currency='COIN'
 		LEFT JOIN media_assets avatar ON avatar.id=app_user.avatar_asset_id AND avatar.bucket='claw-public' AND avatar.status=1
 		LEFT JOIN media_assets background ON background.id=app_user.background_asset_id AND background.bucket='claw-public' AND background.status=1 ` + where + `
@@ -110,21 +112,22 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		var id, available, frozen int64
 		var username, countryCode, mobile, email, nickname, teamCode, teamName string
 		var earnedVIP, manualVIP int
-		var official, isLiveAccount, isAudienceAccount bool
+		var official, isLiveAccount, isAudienceAccount, hasWithdrawPassword bool
 		var userStatus, virtual int
 		var lastLogin sql.NullTime
 		var createdAt time.Time
 		if err = rows.Scan(
 			&id, &username, &countryCode, &mobile, &email, &nickname, &userStatus, &virtual, &isLiveAccount, &isAudienceAccount,
 			&teamCode, &teamName, &available, &frozen, &lastLogin, &createdAt,
-			&avatarID, &backgroundID, &avatarKey, &backgroundKey, &earnedVIP, &manualVIP, &official,
+			&avatarID, &backgroundID, &avatarKey, &backgroundKey, &earnedVIP, &manualVIP, &official, &hasWithdrawPassword,
 		); err != nil {
 			httpx.Error(w, httpx.RequestID(r.Context()), http.StatusInternalServerError, 500, "读取用户失败")
 			return
 		}
 		items = append(items, adminUserListItem{
 			RechargeVIPLevel: earnedVIP, ManualVIPLevel: manualVIP, VIPLevel: max(earnedVIP, manualVIP), OfficialVerified: official,
-			AvatarID: apiDecimalID(avatarID), BackgroundID: apiDecimalID(backgroundID),
+			WithdrawPassSet: hasWithdrawPassword,
+			AvatarID:        apiDecimalID(avatarID), BackgroundID: apiDecimalID(backgroundID),
 			AvatarURL: h.mediaAssetURL(storage.PublicBucket, avatarKey), BackgroundURL: h.mediaAssetURL(storage.PublicBucket, backgroundKey),
 			ID: apiDecimalID(id), Username: username, CountryCode: countryCode, Mobile: mobile,
 			Email: email, Nickname: nickname, Status: userStatus, IsVirtual: virtual == 1, IsLiveAccount: isLiveAccount, IsAudienceAccount: isAudienceAccount,

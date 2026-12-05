@@ -5,13 +5,13 @@
       <text v-else>{{ t("misc.common.loading") }}</text>
     </view>
     <view v-else class="form card">
-      <WithdrawalPinInput v-if="hasPin" v-model="oldPin" :disabled="saving" :label="t('commerce.withdraw.oldPin')" />
+      <TransactionPasswordInput v-if="hasPin" v-model="oldPin" :disabled="saving" :label="t('commerce.withdraw.oldPin')" />
       <label v-else class="login-proof">
         <text>{{ t("commerce.withdraw.loginProof") }}</text>
         <input v-model="loginPassword" class="input" password :disabled="saving" autocomplete="current-password" />
       </label>
-      <WithdrawalPinInput v-model="newPin" :disabled="saving" :label="t('commerce.withdraw.newPin')" />
-      <WithdrawalPinInput v-model="confirmPin" :disabled="saving" :label="t('commerce.withdraw.confirmPin')" />
+      <TransactionPasswordInput v-model="newPin" autocomplete="new-password" :disabled="saving" :label="t('commerce.withdraw.newPin')" />
+      <TransactionPasswordInput v-model="confirmPin" autocomplete="new-password" :disabled="saving" :label="t('commerce.withdraw.confirmPin')" />
       <button class="primary-button submit" :disabled="!canSave" @tap="save">
         {{ t(saving ? "commerce.common.saving" : "commerce.withdraw.savePin") }}
       </button>
@@ -23,7 +23,8 @@
 import { computed, ref } from "vue";
 import { onHide, onShow } from "@dcloudio/uni-app";
 import { getProfit, setWithdrawPin } from "@/api/services";
-import WithdrawalPinInput from "@/components/WithdrawalPinInput.vue";
+import { validTransactionPassword } from "@/utils/transactionPassword";
+import TransactionPasswordInput from "@/components/TransactionPasswordInput.vue";
 import { useI18n } from "@/i18n";
 import { requireLogin } from "@/utils/session";
 
@@ -36,8 +37,8 @@ const newPin = ref("");
 const confirmPin = ref("");
 const saving = ref(false);
 const canSave = computed(() => !saving.value && hasPin.value !== null &&
-  (hasPin.value ? oldPin.value.length === 6 : loginPassword.value.length > 0) &&
-  newPin.value.length === 6 && confirmPin.value.length === 6);
+  (hasPin.value ? validTransactionPassword(oldPin.value) : loginPassword.value.length > 0) &&
+  validTransactionPassword(newPin.value) && validTransactionPassword(confirmPin.value));
 
 function clearInputs() {
   loginPassword.value = oldPin.value = newPin.value = confirmPin.value = "";

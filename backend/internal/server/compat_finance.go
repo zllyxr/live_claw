@@ -542,7 +542,7 @@ func (s *Server) compatCreateWithdrawal(w http.ResponseWriter, r *http.Request) 
 	}
 	pin := r.PostFormValue("trade_pin")
 	if !validWithdrawPIN(pin) {
-		writeCompat(w, 400, "请输入6位数字交易密码", nil)
+		writeCompat(w, 400, "请输入 6–16 个字符的交易密码", nil)
 		return
 	}
 	accountID := compatInt64(r.PostFormValue("accountid"))

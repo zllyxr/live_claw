@@ -1,0 +1,8 @@
+{
+  "note": "交易密码改为 6–16 个字符，设置和提现均使用单个密码输入框。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9112899,
+  "sha256": "6ece94dd589da1772633c70ec6dcb62437c25845415ce35c8f1e5aa61be5476b"
+}

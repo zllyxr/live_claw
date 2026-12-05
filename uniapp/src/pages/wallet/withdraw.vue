@@ -55,7 +55,7 @@
       <text v-if="payoutPreview">
         {{ t("commerce.walletDetail.receivedAmount") }} USD {{ payoutPreview }}
       </text>
-      <WithdrawalPinInput v-model="withdrawPin" :disabled="!hasPin || submitting" :label="t('commerce.withdraw.enterPin')" />
+      <TransactionPasswordInput v-model="withdrawPin" :disabled="!hasPin || submitting" :label="t('commerce.withdraw.enterPin')" />
       <button v-if="profit?.has_withdraw_pin === false" class="setup-link" @tap="openPinSettings">
         {{ t("commerce.withdraw.setupPinLink") }}
       </button>
@@ -70,7 +70,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { onHide, onPullDownRefresh, onShow } from "@dcloudio/uni-app";
-import WithdrawalPinInput from "@/components/WithdrawalPinInput.vue";
+import { validTransactionPassword } from "@/utils/transactionPassword";
+import TransactionPasswordInput from "@/components/TransactionPasswordInput.vue";
 import { getSession } from "@/utils/session";
 import EmptyState from "@/components/EmptyState.vue";
 import { addCashAccount, deleteCashAccount, getCashAccounts, getProfit, submitCash, createPaymentTraceId } from "@/api/services";
@@ -102,7 +103,7 @@ const accountBank = ref("");
 const withdrawPin = ref("");
 const hasPin = computed(() => profit.value?.has_withdraw_pin === true);
 const canSubmit = computed(() => hasPin.value && !submitting.value && selectedAccountId.value &&
-  /^[1-9][0-9]*$/.test(amount.value) && withdrawPin.value.length === 6);
+  /^[1-9][0-9]*$/.test(amount.value) && validTransactionPassword(withdrawPin.value));
 
 function openPinSettings() {
   uni.navigateTo({ url: "/pages/settings/transaction-pin" });

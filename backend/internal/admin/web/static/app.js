@@ -831,6 +831,7 @@
       { label: "账号类型", render: (row) => [row.is_live_account && "直播账号",
         row.is_audience_account && "虚拟观看", !row.is_virtual && "真实账号"].filter(Boolean).join(" · ") },
       { label: "身份", render: (row) => [row.vip_level ? badgeName(row.vip_level) : "", row.official_verified ? "官方认证" : ""].filter(Boolean).join(" · ") || "—" },
+      { label: "交易密码", render: (row) => row.has_withdraw_password ? "已设置" : "未设置" },
       { label: "联系方式", render: (row) => esc(row.mobile || row.email || "—") },
       { label: "团队", render: (row) => row.team_code ? esc(row.team_code + " · " + row.team_name) : "未分组" },
       { label: "可用 / 冻结", render: (row) => formatNumber(row.available) + " / " + formatNumber(row.frozen) },

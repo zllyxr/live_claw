@@ -8,23 +8,20 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zllyxr/live_claw/backend/internal/adminauth"
 )
 
-func validWithdrawPIN(pin string) bool {
-	if len(pin) != 6 {
+func validWithdrawPIN(password string) bool {
+	if len(password) < 6 || len(password) > 16*utf8.UTFMax || !utf8.ValidString(password) || strings.ContainsAny(password, "\r\n") {
 		return false
 	}
-	for i := 0; i < len(pin); i++ {
-		if pin[i] < '0' || pin[i] > '9' {
-			return false
-		}
-	}
-	return true
+	length := utf8.RuneCountInString(password)
+	return length >= 6 && length <= 16
 }
 
-// The server key protects the small numeric PIN space even if database hashes are disclosed.
+// Preserve the keyed input format so existing six-digit credentials still verify.
 func (s *Server) withdrawPINSecret(userID int64, pin string) string {
 	mac := hmac.New(sha256.New, []byte(s.dataKey))
 	fmt.Fprintf(mac, "withdraw-pin:v1:%d:%s", userID, pin)
@@ -111,7 +108,7 @@ func (s *Server) compatSetWithdrawPIN(w http.ResponseWriter, r *http.Request) {
 	}
 	next := r.PostFormValue("new_pin")
 	if !validWithdrawPIN(next) {
-		writeCompat(w, 400, "交易密码必须为6位数字", nil)
+		writeCompat(w, 400, "交易密码长度须为 6–16 个字符", nil)
 		return
 	}
 	tx, p, ok := s.lockWithdrawPIN(w, r, userID)
