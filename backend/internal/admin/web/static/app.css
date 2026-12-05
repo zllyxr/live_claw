@@ -149,6 +149,17 @@ button > strong,
   background: #fff;
   text-align: center;
 }
+.bot-interval-input {
+  width: 6em;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid #d8deea;
+  border-radius: 8px;
+  color: var(--ink);
+}
+.admin-table.bot-room-rates { min-width: 0; }
+.bot-room-rates caption { padding: 10px 14px; text-align: left; color: var(--muted); }
+.bot-room-rates td.wrap { min-width: 0; overflow-wrap: anywhere; }
 .table-result-count {
   min-height: 30px;
   margin-left: auto;

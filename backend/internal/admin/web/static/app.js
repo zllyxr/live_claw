@@ -195,7 +195,7 @@
     }
     const result = await response.json();
     if (!response.ok || result.code !== 0) {
-      throw new Error(result.message || "操作失败");
+      throw Object.assign(new Error(result.message || "操作失败"), { status: response.status });
     }
     return result.data;
   }
@@ -1348,6 +1348,33 @@
 
   const liveBotAPI = "/admin/api/live/bot";
 
+  async function showBotRoomRates(container, input, savedMinutes) {
+    try {
+      const rooms = await fetchAllRemoteItems("/admin/api/live/rooms", { status: 1 });
+      if (!container.isConnected) return;
+      if (!rooms.length) {
+        container.textContent = "目前没有在线直播间。";
+        return;
+      }
+      container.innerHTML = '<table class="admin-table bot-room-rates"><caption>按当前输入的间隔和已分配账号数估算</caption>' +
+        '<thead><tr><th>在线直播间</th><th>分配账号</th><th>预计评论（条/分钟）</th></tr></thead><tbody>' +
+        rooms.map(room => '<tr><td class="wrap">' + esc(room.title || room.room_no) + '</td><td>' +
+          esc(room.virtual_viewers) + '</td><td data-room-rate></td></tr>').join("") + '</tbody></table>';
+      const rates = container.querySelectorAll("[data-room-rate]");
+      const update = () => {
+        const minutes = input ? input.valueAsNumber : savedMinutes;
+        rates.forEach((cell, i) => {
+          cell.textContent = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ?
+            (rooms[i].virtual_viewers / minutes).toLocaleString("zh-CN", { maximumSignificantDigits: 3 }) : "—";
+        });
+      };
+      input?.addEventListener("input", update);
+      update();
+    } catch {
+      container.textContent = "直播间人数暂时无法读取，刷新后可重试。";
+    }
+  }
+
   async function liveBotView(loadContext) {
     const path = liveBotAPI + "/phrases";
     const params = { enabled: state.botPhraseStatus };
@@ -1355,7 +1382,6 @@
       api(liveBotAPI + "/settings"), remoteTableData("botPhrases", path, params)
     ]);
     if (!isCurrentRouteLoad(loadContext)) return;
-    state.cache.botSettings = settings;
     state.cache.botPhrases = data.items;
     const canEditPhrases = has("live.bot.phrases.write");
     const filter = '<label class="table-page-size"><span>状态</span><select data-bot-phrase-status>' +
@@ -1371,10 +1397,54 @@
       remote: { path, params, cacheName: "botPhrases" },
       toolbar: filter + (canEditPhrases ? button("新增话术", "bot-phrase-create", "") : "")
     });
-    content.innerHTML = panel("全局发言间隔", "适用于所有在线直播间，按每个观看账号单独计时。",
-      '<div class="table-toolbar"><strong>每个账号每 ' + esc(settings.interval_minutes) + ' 分钟发 1 条</strong> ' +
-      (has("live.bot.settings.write") ? button("调整间隔", "bot-settings-edit", "") : "") + '</div>') +
+    const intervalText = minutes => "每个账号每 " + minutes + " 分钟发 1 条";
+    const editor = has("live.bot.settings.write") ?
+      '<form id="bot-interval-form" class="table-toolbar">' +
+      '<label class="table-page-size">每个账号的间隔（分钟）' +
+      '<input class="bot-interval-input" name="minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" required value="' +
+      esc(settings.interval_minutes) + '"></label><button type="submit" class="layui-btn">保存间隔</button></form>' : "";
+    content.innerHTML = panel("全局发言间隔", "每个账号单独计时。房间内发言的账号越多，整房每分钟出现的评论越多。",
+      editor + '<div class="table-toolbar" role="status" id="bot-interval-status">' +
+      esc(intervalText(settings.interval_minutes)) + '</div>' +
+      (has("live.rooms.read") ? '<div class="table-wrap" id="bot-room-rates">正在读取在线直播间…</div>' : "")) +
       panel("话术模板", "可按内容搜索。停用的话术会退出发送列表。", rows);
+    const form = content.querySelector("#bot-interval-form");
+    const roomRates = content.querySelector("#bot-room-rates");
+    if (roomRates) void showBotRoomRates(roomRates, form?.elements.minutes, settings.interval_minutes);
+    if (!form) return;
+    const status = content.querySelector("#bot-interval-status");
+    const input = form.elements.minutes;
+    const saveButton = form.querySelector('button[type="submit"]');
+    let version = settings.version;
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (saveButton.disabled || !form.reportValidity()) return;
+      const minutes = input.valueAsNumber;
+      input.disabled = saveButton.disabled = true;
+      status.textContent = "正在保存…";
+      try {
+        const saved = await api(liveBotAPI + "/settings", {
+          method: "POST", body: { interval_minutes: minutes, version }
+        });
+        version = saved.version;
+        input.value = saved.interval_minutes;
+        status.textContent = "已保存，" + intervalText(saved.interval_minutes) + "。";
+      } catch (error) {
+        status.textContent = error.message || "保存失败，请重试";
+        if (error.status === 409) {
+          try {
+            const current = await api(liveBotAPI + "/settings");
+            version = current.version;
+            status.textContent = "间隔已被其他管理员修改，当前" + intervalText(current.interval_minutes) +
+              "。如需改为 " + minutes + " 分钟，请再次保存。";
+          } catch {
+            status.textContent = "读取最新间隔失败，请刷新后重试。";
+          }
+        }
+      } finally {
+        input.disabled = saveButton.disabled = false;
+      }
+    });
   }
 
   async function giftsView(loadContext) {
@@ -3668,17 +3738,6 @@
           sort_order: Number(values.sort_order)
         }
       }));
-    }
-    if (action === "bot-settings-edit") {
-      const row = state.cache.botSettings;
-      return openForm("调整全局发言间隔", [
-        { name: "minutes", label: "每个账号的发言间隔（分钟）", type: "number", required: true,
-          min: 1, max: 1440, step: 1, value: row.interval_minutes, help: "例如填 2，每个账号每 2 分钟发一条。" }
-      ], values => {
-        const minutes = Number(values.minutes);
-        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) throw new Error("请输入 1 至 1440 的整数分钟");
-        return api(liveBotAPI + "/settings", {method: "POST", body: {interval_minutes: minutes, version: row.version}});
-      });
     }
     if (action === "bot-phrase-create" || action === "bot-phrase-edit") {
       const row = action === "bot-phrase-edit" ? cached("botPhrases", id) : null;

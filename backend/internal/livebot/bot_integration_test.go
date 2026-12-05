@@ -231,6 +231,22 @@ func TestLiveBotRoomDelivery(t *testing.T) {
 					rooms[room] = append(rooms[room], stamp-start)
 				}
 				for room, offsets := range rooms {
+					// Room 2 has 150 eligible accounts. Check the visible volume per minute,
+					// as well as the interval between publications from the same account.
+					if room == 1 {
+						perMinute := make([]int, stage.minutes)
+						for _, offset := range offsets {
+							perMinute[offset/60]++
+						}
+						for _, count := range perMinute {
+							if want := 150 / int(stage.minutes); count != want {
+								t.Fatalf("at %d min/account room sent %v per minute, want %d each", stage.minutes, perMinute, want)
+							}
+						}
+						if cycle == 2 {
+							t.Logf("150-account room, %d min/account: %v comments per minute", stage.minutes, perMinute)
+						}
+					}
 					slices.Sort(offsets)
 					maxGap := period + offsets[0] - offsets[len(offsets)-1]
 					for i := 1; i < len(offsets); i++ {
