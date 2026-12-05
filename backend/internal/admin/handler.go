@@ -192,6 +192,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/users", h.requireAPI("users.read", false, h.listUsers))
 	mux.HandleFunc("POST /admin/api/users/{id}", h.requireAPI("users.write", true, h.updateUserProfile))
 	mux.HandleFunc("POST /admin/api/users/{id}/password", h.requireAPI("users.write", true, h.resetUserPassword))
+	mux.HandleFunc("POST /admin/api/users/{id}/transaction-password/reveal", h.requireAPI("users.transaction_password.read", true, h.revealUserTransactionPassword))
 	mux.HandleFunc("POST /admin/api/users/{id}/status", h.requireAPI("users.write", true, h.setUserStatus))
 	mux.HandleFunc("POST /admin/api/users/{id}/team", h.requireAPI("users.write", true, h.assignUserTeam))
 	mux.HandleFunc("POST /admin/api/users/{id}/wallet-adjustments", h.requireAPI("wallet.adjust", true, h.adjustUserWallet))

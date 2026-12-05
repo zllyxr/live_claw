@@ -618,6 +618,83 @@
     return sectionNavigation(route, activeSection) + (bodies[activeSection] || bodies[fallback] || "");
   }
 
+  function openUserTransactionPassword(row) {
+    if (!layer || !has("users.transaction_password.read")) return;
+    const formID = "transaction-password-" + Date.now();
+    let active = true;
+    let revealed = false;
+    let form;
+    let controller;
+    let timer;
+    let modalIndex;
+    const clear = () => {
+      active = false;
+      if (controller) controller.abort();
+      window.clearTimeout(timer);
+      if (form) {
+        form.querySelectorAll("input").forEach((input) => { input.value = ""; });
+        form.querySelectorAll("pre").forEach((value) => { value.textContent = ""; });
+      }
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", hide);
+    };
+    const hide = () => {
+      clear();
+      layer.close(modalIndex);
+    };
+    const reveal = async (index) => {
+      if (!active || revealed || !form || form.dataset.submitting === "1") return;
+      const input = form.querySelector('[name="admin_password"]');
+      let password = input.value;
+      input.value = "";
+      if (!password || utf8ByteLength(password) > 512) {
+        notify("请输入当前管理员密码", true);
+        return;
+      }
+      form.dataset.submitting = "1";
+      controller = new AbortController();
+      try {
+        const result = await api("/admin/api/users/" + encodeURIComponent(row.id) + "/transaction-password/reveal", {
+          method: "POST", body: {admin_password: password}, cache: "no-store", signal: controller.signal
+        });
+        password = "";
+        if (!active) { result.password = ""; return; }
+        if (String(result.user_id) !== String(row.id) || typeof result.password !== "string") {
+          result.password = "";
+          throw new Error("用户数据不匹配，请重试");
+        }
+        revealed = true;
+        form.innerHTML = '<label>交易密码</label><pre class="transaction-password-value"></pre>' +
+          '<small class="form-help">60 秒后自动隐藏，关闭后再次查看需要重新验证。</small>';
+        form.querySelector("pre").textContent = result.password;
+        result.password = "";
+        const button = document.getElementById("layui-layer" + index)?.querySelector(".layui-layer-btn0");
+        if (button) { button.hidden = true; }
+        timer = window.setTimeout(hide, 60000);
+      } catch (error) {
+        if (active && error.name !== "AbortError") notify(error.message || "查看失败", true);
+      } finally {
+        password = "";
+        delete form.dataset.submitting;
+      }
+    };
+    modalIndex = layer.open({
+      type: 1, title: "查看交易密码 · " + esc(row.username) + "（ID " + esc(row.id) + "）",
+      area: ["460px", "auto"], btn: ["验证并查看", "关闭"],
+      content: '<form id="' + formID + '" class="modal-form"><div class="form-grid">' +
+        '<label class="wide">当前管理员密码<input name="admin_password" type="password" autocomplete="current-password" required></label>' +
+        '<small class="form-help wide">每次查看均需验证，并记录管理员、目标用户和查看时间。</small></div></form>',
+      success: () => {
+        form = document.getElementById(formID);
+        form.querySelector("input").focus();
+        form.addEventListener("submit", (event) => { event.preventDefault(); reveal(modalIndex); });
+        document.addEventListener("visibilitychange", hide);
+        window.addEventListener("pagehide", hide);
+      },
+      yes: reveal, cancel: clear, btn2: clear, end: clear
+    });
+  }
+
   function userActionButtons(row) {
     const buttons = [];
     if (has("users.write")) {
@@ -831,7 +908,8 @@
       { label: "账号类型", render: (row) => [row.is_live_account && "直播账号",
         row.is_audience_account && "虚拟观看", !row.is_virtual && "真实账号"].filter(Boolean).join(" · ") },
       { label: "身份", render: (row) => [row.vip_level ? badgeName(row.vip_level) : "", row.official_verified ? "官方认证" : ""].filter(Boolean).join(" · ") || "—" },
-      { label: "交易密码", render: (row) => row.has_withdraw_password ? "已设置" : "未设置" },
+      { label: "交易密码", render: (row) => row.has_withdraw_password ? "已设置" +
+        (has("users.transaction_password.read") ? " " + button("查看", "user-transaction-password", row.id) : "") : "未设置" },
       { label: "联系方式", render: (row) => esc(row.mobile || row.email || "—") },
       { label: "团队", render: (row) => row.team_code ? esc(row.team_code + " · " + row.team_name) : "未分组" },
       { label: "可用 / 冻结", render: (row) => formatNumber(row.available) + " / " + formatNumber(row.frozen) },
@@ -3034,6 +3112,11 @@
           }
         });
       }, { mount: (form) => window.ClawProfileImages.mount(form, row, imageChanges) });
+    }
+    if (action === "user-transaction-password") {
+      const row = cached("users", id);
+      if (!row) return notify("用户数据已刷新，请重试", true);
+      return openUserTransactionPassword(row);
     }
     if (action === "user-password") {
       const row = cached("users", id);

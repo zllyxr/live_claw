@@ -943,3 +943,13 @@ button > strong,
 .profile-badge-card { display:grid; justify-items:start; align-content:start; gap:8px; padding:16px; background:#fff; border:1px solid #dbe2eb; border-radius:8px; }
 .profile-badge-card img { width:96px; height:40px; object-fit:contain; object-position:left center; }
 .profile-badge-card small { color:#536477; }
+/* Preserve spaces and render user-controlled credentials only as text. */
+.transaction-password-value {
+  padding: 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 20px/1.5 monospace;
+  user-select: all;
+}
