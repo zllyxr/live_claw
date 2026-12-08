@@ -38,31 +38,7 @@
       </view>
     </view>
 
-    <view id="game-park" class="park-map">
-      <image class="park-art" src="/static/art/game-park/orbital-park.webp" mode="aspectFill"/>
-      <view
-        v-for="attraction in parkAttractions"
-        :key="attraction.code"
-        class="map-marker"
-        :class="[`marker-${attraction.order}`, { active: selectedCode === attraction.code }]"
-        @tap="selectAttraction(attraction.code)"
-      >
-        <text class="marker-order">{{ attraction.order }}</text>
-        <view class="marker-copy">
-          <text class="marker-name">{{ attraction.name }}</text>
-          <text class="marker-meta">{{ attraction.meta }}</text>
-        </view>
-      </view>
-      <view
-        v-if="selectedCode === 'deepsea_hunter'"
-        class="map-enter"
-        @tap.stop="launchSelected"
-      >
-        {{ t("commerce.gameHome.enterNow") }}
-      </view>
-    </view>
-
-    <view class="selected-dock">
+    <view id="featured-game" class="selected-dock">
       <view class="selected-cover" @tap="launchSelected">
         <SafeImage
           class="selected-cover-img"
@@ -171,7 +147,6 @@ const { locale, t } = useI18n();
 const home = ref<LotteryHome>();
 const miniGames = ref<MiniGameBundle>();
 const selectedCategory = ref("");
-const selectedCode = ref("deepsea_hunter");
 const loading = ref(false);
 const launching = ref(false);
 const venuePickerVisible = ref(false);
@@ -190,7 +165,7 @@ const miniGameCount = computed(() => miniGames.value?.total || String(miniGames.
 
 const selectedGame = computed<MiniGameItem | undefined>(() => {
   const games = miniGames.value?.games || [];
-  return games.find((game) => String(game.code || "") === selectedCode.value) || games[0];
+  return games.find((game) => String(game.code || "") === "deepsea_hunter") || games[0];
 });
 
 function localizedGameField(game: MiniGameItem | undefined, field: "name" | "remark") {
@@ -234,27 +209,6 @@ const selectedPlayersText = computed(() => {
 
 const fishingVenues = computed<FishingVenue[]>(() => miniGames.value?.fishing_venues || []);
 
-const attractionConfig = computed(() => [
-  { order: 1, code: "deepsea_hunter", name: t("commerce.gameHome.attractions.deepseaHunter"), meta: t("commerce.gameHome.multiplayerLive") },
-  { order: 2, code: "ddz", name: t("commerce.gameHome.attractions.landlord"), meta: t("commerce.gameHome.threePlayer") },
-  { order: 3, code: "mahjong", name: t("commerce.gameHome.attractions.mahjong"), meta: t("commerce.gameHome.fourPlayer") },
-  { order: 4, code: "zhajinhua", name: t("commerce.gameHome.attractions.goldenFlower"), meta: t("commerce.gameHome.threePlayer") },
-  { order: 5, code: "paodekuai", name: t("commerce.gameHome.attractions.runFast"), meta: t("commerce.gameHome.threePlayer") },
-  { order: 6, code: "mahjong_red", name: t("commerce.gameHome.attractions.redMahjong"), meta: t("commerce.gameHome.fourPlayer") }
-]);
-
-const parkAttractions = computed(() => {
-  const games = miniGames.value?.games || [];
-  return attractionConfig.value.map((item) => {
-    const game = games.find((entry) => String(entry.code || "") === item.code);
-    return {
-      ...item,
-      name: localizedGameField(game, "name") || item.name,
-      meta: game?.players_text ? `${playersText(game.players_text)} · ${modeText(game)}` : item.meta
-    };
-  });
-});
-
 function coverOf(game?: MiniGameItem) {
   const raw = String(game?.cover || "").trim();
   if (!raw) {
@@ -273,20 +227,6 @@ function modeText(game?: MiniGameItem) {
     : t("commerce.gameHome.modes.casual");
 }
 
-function playersText(value: unknown) {
-  const text = String(value || "");
-  const matched = text.match(/^(\d+)\s*[-–]\s*(\d+)\s*人$/);
-  return matched
-    ? t("commerce.gameHome.playerRange")
-      .replace("{min}", matched[1] || "")
-      .replace("{max}", matched[2] || "")
-    : text;
-}
-
-function selectAttraction(code: string) {
-  selectedCode.value = code;
-}
-
 async function load() {
   loading.value = true;
   try {
@@ -299,9 +239,6 @@ async function load() {
     const firstCategory = lotteryResult?.categories?.[0];
     if (!selectedCategory.value && firstCategory) {
       selectedCategory.value = String(firstCategory.id || "");
-    }
-    if (!miniGameResult?.games?.some((game) => game.code === selectedCode.value)) {
-      selectedCode.value = String(miniGameResult?.games?.[0]?.code || "deepsea_hunter");
     }
   } catch (error: any) {
     uni.showToast({ title: error?.message || t("commerce.gameHome.loadFailed"), icon: "none" });
@@ -368,13 +305,10 @@ function consumeHomeZoneIntent() {
   if (!zone) {
     return;
   }
-  if (zone === "fishing") {
-    selectedCode.value = "deepsea_hunter";
-  }
   void nextTick(() => {
     setTimeout(() => {
       uni.pageScrollTo({
-        selector: zone === "lottery" ? "#lottery-panel" : "#game-park",
+        selector: zone === "lottery" ? "#lottery-panel" : "#featured-game",
         duration: 320
       });
     }, 80);
@@ -635,148 +569,13 @@ onPullDownRefresh(() => {
   font-weight: 800;
 }
 
-.park-map {
-  position: relative;
-  height: 930rpx;
-  overflow: hidden;
-  border: 2rpx solid rgba(255, 224, 158, 0.28);
-  border-radius: 30rpx;
-  background: #081d41;
-  box-shadow: 0 24rpx 56rpx rgba(0, 4, 18, 0.42);
-}
-
-.park-art {
-  width: 100%;
-  height: 100%;
-}
-
-.map-marker {
-  position: absolute;
-  z-index: 2;
-  display: flex;
-  min-width: 184rpx;
-  min-height: 68rpx;
-  align-items: center;
-  gap: 10rpx;
-  padding: 8rpx 13rpx 8rpx 8rpx;
-  border: 2rpx solid rgba(236, 242, 255, 0.48);
-  border-radius: 23rpx;
-  background: rgba(5, 27, 58, 0.9);
-  box-shadow: 0 9rpx 20rpx rgba(0, 6, 24, 0.34);
-  transition: transform 0.16s ease, border-color 0.16s ease;
-}
-
-.map-marker:active {
-  transform: scale(0.96);
-}
-
-.map-marker.active {
-  border-color: #ffd77c;
-  box-shadow: 0 0 0 3rpx rgba(255, 215, 124, 0.12), 0 10rpx 26rpx rgba(0, 6, 24, 0.42);
-}
-
-.marker-order {
-  display: flex;
-  width: 43rpx;
-  height: 43rpx;
-  flex: 0 0 43rpx;
-  align-items: center;
-  justify-content: center;
-  border: 2rpx solid rgba(255, 255, 255, 0.48);
-  border-radius: 50%;
-  color: #fff;
-  font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 22rpx;
-  font-weight: 900;
-  line-height: 43rpx;
-  text-align: center;
-  background: #285faa;
-}
-
-.map-marker.active .marker-order {
-  color: #193256;
-  border-color: #fff1c3;
-  background: #f2bd59;
-}
-
-.marker-name {
-  display: block;
-  max-width: 130rpx;
-  color: #fff;
-  font-size: 20rpx;
-  font-weight: 900;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.marker-meta {
-  display: block;
-  max-width: 135rpx;
-  margin-top: 3rpx;
-  color: rgba(224, 233, 249, 0.68);
-  font-size: 14rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.marker-1 {
-  top: 13%;
-  left: 4%;
-}
-
-.marker-2 {
-  top: 15%;
-  right: 3%;
-}
-
-.marker-3 {
-  top: 42%;
-  right: 2%;
-}
-
-.marker-4 {
-  top: 44%;
-  left: 2%;
-}
-
-.marker-5 {
-  bottom: 13%;
-  left: 3%;
-}
-
-.marker-6 {
-  right: 2%;
-  bottom: 14%;
-}
-
-.map-enter {
-  position: absolute;
-  top: 30%;
-  left: 13%;
-  z-index: 3;
-  display: flex;
-  height: 58rpx;
-  align-items: center;
-  justify-content: center;
-  padding: 0 25rpx;
-  border: 2rpx solid #ffb07f;
-  border-radius: 29rpx;
-  color: #fff;
-  font-size: 19rpx;
-  font-weight: 900;
-  background: #f06450;
-  box-shadow: 0 9rpx 22rpx rgba(240, 100, 80, 0.3);
-}
-
 .selected-dock {
   position: relative;
   z-index: 4;
   display: flex;
   min-height: 236rpx;
   gap: 18rpx;
-  margin: -30rpx 8rpx 0;
+  margin: 0 8rpx;
   padding: 18rpx;
   border: 2rpx solid #e7bb6c;
   border-radius: 30rpx;
