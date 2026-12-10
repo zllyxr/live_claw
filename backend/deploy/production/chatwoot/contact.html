@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>星域在线客服</title>
+  <style>
+    body { margin: 0; font: 16px system-ui, sans-serif; color: #172554; background: #f4f7fb; }
+    main { max-width: 26rem; margin: 12vh auto; padding: 1.5rem; }
+    button { padding: .8rem 1.25rem; font: inherit; color: white; background: #2558a7; border: 0; border-radius: .5rem; }
+    button:disabled { opacity: .6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>星域在线客服</h1>
+    <button id="contact" disabled>联系客服</button>
+    <p id="status" role="status">正在连接客服…</p>
+  </main>
+  <script>
+    const button = document.getElementById('contact');
+    const status = document.getElementById('status');
+    window.chatwootSettings = { locale: 'zh_CN', hideMessageBubble: true };
+    window.addEventListener('chatwoot:ready', () => {
+      button.disabled = false;
+      status.textContent = '';
+      button.onclick = () => window.$chatwoot.toggle('open');
+      button.click();
+    });
+    function startChat() {
+      window.chatwootSDK.run({ baseUrl: location.origin, websiteToken: 'liveclaw_0718c0db92b449c79d748f84a043dfcc' });
+    }
+  </script>
+  <script src="/packs/js/sdk.js" defer onload="startChat()" onerror="document.getElementById('status').textContent='客服连接失败，请刷新重试。'"></script>
+</body>
+</html>

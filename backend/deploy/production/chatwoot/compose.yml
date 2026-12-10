@@ -1,0 +1,105 @@
+name: liveclaw-chatwoot
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  image: chatwoot/chatwoot:v4.20.3-ce@sha256:eda5a2836db540b421d9f6ab16b89d6d7efe60e8ebf9e8c7331cc13190a29013
+  restart: unless-stopped
+  logging: *logging
+  environment:
+    RAILS_ENV: production
+    NODE_ENV: production
+    INSTALLATION_ENV: docker
+    FRONTEND_URL: https://chatwoot.travelig.vip
+    DEFAULT_LOCALE: zh_CN
+    ENABLE_ACCOUNT_SIGNUP: "false"
+    ENABLE_PUSH_RELAY_SERVER: "false"
+    DISABLE_TELEMETRY: "true"
+    SECRET_KEY_BASE: ${CW_SECRET_KEY_BASE:?required}
+    ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: ${CW_ENCRYPTION_PRIMARY:?required}
+    ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: ${CW_ENCRYPTION_DETERMINISTIC:?required}
+    ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: ${CW_ENCRYPTION_SALT:?required}
+    POSTGRES_HOST: cw-db
+    POSTGRES_DATABASE: chatwoot
+    POSTGRES_USERNAME: chatwoot
+    POSTGRES_PASSWORD: ${CW_POSTGRES_PASSWORD:?required}
+    REDIS_URL: redis://cw-cache:6379/0
+    REDIS_PASSWORD: ${CW_REDIS_PASSWORD:?required}
+    ACTIVE_STORAGE_SERVICE: local
+    WEB_CONCURRENCY: "0"
+    RAILS_MAX_THREADS: "3"
+    SIDEKIQ_CONCURRENCY: "3"
+    RAILS_SERVE_STATIC_FILES: "true"
+    RAILS_LOG_TO_STDOUT: "true"
+  volumes:
+    - attachments:/app/storage
+  depends_on:
+    cw-db:
+      condition: service_healthy
+    cw-cache:
+      condition: service_healthy
+
+services:
+  cw-db:
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: chatwoot
+      POSTGRES_USER: chatwoot
+      POSTGRES_PASSWORD: ${CW_POSTGRES_PASSWORD:?required}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "chatwoot", "-d", "chatwoot"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  cw-cache:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      REDISCLI_AUTH: ${CW_REDIS_PASSWORD:?required}
+    command: ["sh", "-ec", "exec redis-server --appendonly yes --requirepass \"$${REDISCLI_AUTH}\""]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  cw-web:
+    <<: *app
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+    networks: [default, proxy]
+    volumes:
+      - attachments:/app/storage
+      - ./contact.html:/app/public/contact.html:ro
+    healthcheck:
+      test: ["CMD", "ruby", "-rnet/http", "-e", "exit(Net::HTTP.get_response(URI('http://127.0.0.1:3000/api')).is_a?(Net::HTTPSuccess) ? 0 : 1)"]
+      interval: 30s
+      start_period: 90s
+      timeout: 10s
+      retries: 3
+
+  cw-worker:
+    <<: *app
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+
+networks:
+  proxy:
+    external: true
+    name: claw-v2-production_default
+
+volumes:
+  db:
+  redis:
+  attachments:
