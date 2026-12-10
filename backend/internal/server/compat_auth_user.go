@@ -178,17 +178,17 @@ func (s *Server) compatRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	password := r.FormValue("user_pass")
 	if login == "" || email == "" || password != r.FormValue("user_pass2") {
-		writeCompat(w, 400, "注册资料不完整或两次密码不一致", nil)
+		writePasswordReply(w, r, 400, "注册资料不完整或两次密码不一致", nil)
 		return
 	}
 	passwordHash, err := adminauth.HashPassword(password)
 	if err != nil {
-		writeCompat(w, 400, "密码至少需要 12 个字符", nil)
+		writePasswordHashError(w, r, err)
 		return
 	}
 	tx, err := s.db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		writeCompat(w, 500, "注册暂不可用", nil)
+		writePasswordReply(w, r, 500, "注册暂不可用", nil)
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck
@@ -197,7 +197,7 @@ func (s *Server) compatRegister(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errInvalidVerificationCode) {
 			_ = tx.Commit()
 		}
-		writeCompat(w, 400, "验证码错误或已过期", nil)
+		writePasswordReply(w, r, 400, "验证码错误或已过期", nil)
 		return
 	}
 	result, err := tx.ExecContext(r.Context(), `
@@ -208,11 +208,11 @@ func (s *Server) compatRegister(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		if compatIsDuplicate(err) {
-			writeCompat(w, 409, "手机号或邮箱已注册", nil)
+			writePasswordReply(w, r, 409, "手机号或邮箱已注册", nil)
 			return
 		}
 		s.logger.Error("register user", "error", err)
-		writeCompat(w, 500, "注册暂不可用", nil)
+		writePasswordReply(w, r, 500, "注册暂不可用", nil)
 		return
 	}
 	userID, _ := result.LastInsertId()
@@ -220,11 +220,11 @@ func (s *Server) compatRegister(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO wallet_accounts(user_id,currency,available,frozen,status)
 		VALUES(?,'COIN',0,0,1)`, userID,
 	); err != nil {
-		writeCompat(w, 500, "初始化用户钱包失败", nil)
+		writePasswordReply(w, r, 500, "初始化用户钱包失败", nil)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		writeCompat(w, 500, "注册暂不可用", nil)
+		writePasswordReply(w, r, 500, "注册暂不可用", nil)
 		return
 	}
 	session, err := s.auth.Login(
@@ -232,26 +232,26 @@ func (s *Server) compatRegister(w http.ResponseWriter, r *http.Request) {
 		r.FormValue("source"), requestIP(r), r.UserAgent(),
 	)
 	if err != nil {
-		writeCompat(w, 500, "注册成功，请重新登录", nil)
+		writePasswordReply(w, r, 500, "注册成功，请重新登录", nil)
 		return
 	}
 	profile, err := s.compatUserProfile(r.Context(), session.User.ID, session.Token)
 	if err != nil {
-		writeCompat(w, 500, "读取用户资料失败", nil)
+		writePasswordReply(w, r, 500, "读取用户资料失败", nil)
 		return
 	}
-	writeCompat(w, 0, "注册成功", profile)
+	writePasswordReply(w, r, 0, "注册成功", profile)
 }
 
 func (s *Server) compatResetPassword(w http.ResponseWriter, r *http.Request) {
 	password := r.FormValue("user_pass")
 	if password == "" || password != r.FormValue("user_pass2") {
-		writeCompat(w, 400, "两次密码不一致", nil)
+		writePasswordReply(w, r, 400, "两次密码不一致", nil)
 		return
 	}
 	passwordHash, err := adminauth.HashPassword(password)
 	if err != nil {
-		writeCompat(w, 400, "密码至少需要 12 个字符", nil)
+		writePasswordHashError(w, r, err)
 		return
 	}
 	country := boundedCompat(r.FormValue("country_code"), 8)
@@ -262,7 +262,7 @@ func (s *Server) compatResetPassword(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(boundedCompat(r.FormValue("email"), 190))
 	tx, err := s.db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		writeCompat(w, 500, "重置密码失败", nil)
+		writePasswordReply(w, r, 500, "重置密码失败", nil)
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck
@@ -271,7 +271,7 @@ func (s *Server) compatResetPassword(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, errInvalidVerificationCode) {
 			_ = tx.Commit()
 		}
-		writeCompat(w, 400, "验证码错误或已过期", nil)
+		writePasswordReply(w, r, 400, "验证码错误或已过期", nil)
 		return
 	}
 	result, err := tx.ExecContext(r.Context(), `
@@ -280,12 +280,12 @@ func (s *Server) compatResetPassword(w http.ResponseWriter, r *http.Request) {
 		passwordHash, country, login, login, email,
 	)
 	if err != nil {
-		writeCompat(w, 500, "重置密码失败", nil)
+		writePasswordReply(w, r, 500, "重置密码失败", nil)
 		return
 	}
 	affected, _ := result.RowsAffected()
 	if affected != 1 {
-		writeCompat(w, 404, "未找到匹配的账号", nil)
+		writePasswordReply(w, r, 404, "未找到匹配的账号", nil)
 		return
 	}
 	if _, err = tx.ExecContext(r.Context(), `
@@ -294,7 +294,7 @@ func (s *Server) compatResetPassword(w http.ResponseWriter, r *http.Request) {
 		 WHERE country_code=? AND (mobile=? OR username=?) AND LOWER(COALESCE(email,''))=? LIMIT 1)
 		  AND revoked_at IS NULL`, country, login, login, email,
 	); err != nil {
-		writeCompat(w, 500, "重置密码失败", nil)
+		writePasswordReply(w, r, 500, "重置密码失败", nil)
 		return
 	}
 	if _, err = tx.ExecContext(r.Context(), `
@@ -303,14 +303,14 @@ func (s *Server) compatResetPassword(w http.ResponseWriter, r *http.Request) {
 		 WHERE country_code=? AND (mobile=? OR username=?) AND LOWER(COALESCE(email,''))=? LIMIT 1)
 		  AND revoked_at IS NULL`, country, login, login, email,
 	); err != nil {
-		writeCompat(w, 500, "重置密码失败", nil)
+		writePasswordReply(w, r, 500, "重置密码失败", nil)
 		return
 	}
 	if err = tx.Commit(); err != nil {
-		writeCompat(w, 500, "重置密码失败", nil)
+		writePasswordReply(w, r, 500, "重置密码失败", nil)
 		return
 	}
-	writeCompat(w, 0, "密码已重置", map[string]string{"reset": "1"})
+	writePasswordReply(w, r, 0, "密码已重置", map[string]string{"reset": "1"})
 }
 
 func (s *Server) compatSearchUsers(w http.ResponseWriter, r *http.Request) {
@@ -565,28 +565,28 @@ func (s *Server) compatUpdatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.FormValue("pass") == "" || r.FormValue("pass") != r.FormValue("pass2") {
-		writeCompat(w, 400, "两次密码不一致", nil)
+		writePasswordReply(w, r, 400, "两次密码不一致", nil)
 		return
 	}
 	var encoded, algorithm string
 	if err := s.db.QueryRowContext(r.Context(),
 		`SELECT password_hash,password_algo FROM users WHERE id=?`, userID,
 	).Scan(&encoded, &algorithm); err != nil {
-		writeCompat(w, 500, "修改密码失败", nil)
+		writePasswordReply(w, r, 500, "修改密码失败", nil)
 		return
 	}
 	if algorithm != "argon2id" || !adminauth.VerifyPassword(encoded, r.FormValue("oldpass")) {
-		writeCompat(w, 400, "原密码错误", nil)
+		writePasswordReply(w, r, 400, "原密码错误", nil)
 		return
 	}
 	nextHash, err := adminauth.HashPassword(r.FormValue("pass"))
 	if err != nil {
-		writeCompat(w, 400, "密码至少需要 12 个字符", nil)
+		writePasswordHashError(w, r, err)
 		return
 	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		writeCompat(w, 500, "修改密码失败", nil)
+		writePasswordReply(w, r, 500, "修改密码失败", nil)
 		return
 	}
 	defer tx.Rollback() //nolint:errcheck
@@ -605,10 +605,10 @@ func (s *Server) compatUpdatePassword(w http.ResponseWriter, r *http.Request) {
 			WHERE user_id=? AND revoked_at IS NULL`, userID)
 	}
 	if err != nil || tx.Commit() != nil {
-		writeCompat(w, 500, "修改密码失败", nil)
+		writePasswordReply(w, r, 500, "修改密码失败", nil)
 		return
 	}
-	writeCompat(w, 0, "密码已修改", map[string]string{"updated": "1"})
+	writePasswordReply(w, r, 0, "密码已修改", map[string]string{"updated": "1"})
 }
 
 func (s *Server) compatSubmitVerification(w http.ResponseWriter, r *http.Request) {

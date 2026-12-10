@@ -21,6 +21,12 @@ const (
 	argonKeyLength   = 32
 )
 
+var (
+	ErrPasswordTooShort = errors.New("password must contain at least 12 characters")
+	ErrPasswordTooLong  = errors.New("password must not exceed 128 characters")
+	ErrPasswordEncoding = errors.New("password must be valid UTF-8")
+)
+
 func HashPassword(password string) (string, error) {
 	if err := validatePassword(password); err != nil {
 		return "", err
@@ -66,15 +72,18 @@ func VerifyPassword(encoded, password string) bool {
 }
 
 func validatePassword(password string) error {
-	if len(password) > 512 || !utf8.ValidString(password) {
-		return errors.New("password must be valid UTF-8 and no more than 512 bytes")
+	if len(password) > 512 {
+		return ErrPasswordTooLong
+	}
+	if !utf8.ValidString(password) {
+		return ErrPasswordEncoding
 	}
 	characterCount := utf8.RuneCountInString(password)
 	if characterCount < 12 {
-		return errors.New("password must contain at least 12 characters")
+		return ErrPasswordTooShort
 	}
 	if characterCount > 128 {
-		return errors.New("password must not exceed 128 characters")
+		return ErrPasswordTooLong
 	}
 	return nil
 }

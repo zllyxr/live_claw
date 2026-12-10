@@ -85,6 +85,30 @@ func callVerificationAPI(t *testing.T, s *Server, service string, values url.Val
 	return response.Data.Code, recorder.Body.String()
 }
 
+func TestPasswordValidationLanguage(t *testing.T) {
+	for _, service := range []string{"Login.userReg", "Login.userFindPass"} {
+		for _, tc := range []struct{ lang, password, want string }{
+			{"en", "12345678901", "Password must be at least 12 characters long."},
+			{"EN-us", strings.Repeat("密", 11), "Password must be at least 12 characters long."},
+			{"en", strings.Repeat("a", 129), "Password must be no more than 128 characters long."},
+			{"en", strings.Repeat("🔐", 129), "Password must be no more than 128 characters long."},
+			{"ja", "short", "パスワードは12文字以上で入力してください。"},
+			{"ko", "short", "비밀번호는 12자 이상이어야 합니다."},
+			{"vi", "short", "Mật khẩu phải có ít nhất 12 ký tự."},
+			{"zh-cn", "short", "密码至少需要 12 个字符"},
+			{"", "short", "密码至少需要 12 个字符"},
+		} {
+			code, body := callVerificationAPI(t, &Server{}, service, url.Values{
+				"language": {tc.lang}, "user_login": {"fixture"}, "email": {"fixture@example.invalid"},
+				"user_pass": {tc.password}, "user_pass2": {tc.password},
+			})
+			if code != 400 || !strings.Contains(body, tc.want) {
+				t.Errorf("%s language %q: got %s, want %q", service, tc.lang, body, tc.want)
+			}
+		}
+	}
+}
+
 func TestProductionVerificationUnavailableWithoutSMTP(t *testing.T) {
 	s := &Server{environment: "production"}
 	code, body := callVerificationAPI(t, s, "Login.getCode", url.Values{"mobile": {"18800000001"}, "email": {"test@example.com"}})
@@ -168,6 +192,17 @@ func TestVerificationEmailLifecycleIntegration(t *testing.T) {
 	code, body = callVerificationAPI(t, s, "Login.userReg", registration)
 	if code != 0 {
 		t.Fatalf("actual frontend registration fields failed: %s", body)
+	}
+	session, err := s.auth.Login(ctx, "852", phone, registration.Get("user_pass"), "test", "test", "192.0.2.55", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body = callVerificationAPI(t, s, "User.updatePass", url.Values{
+		"language": {"en"}, "uid": {strconv.FormatInt(session.User.ID, 10)}, "token": {session.Token},
+		"oldpass": {registration.Get("user_pass")}, "pass": {"short"}, "pass2": {"short"},
+	})
+	if code != 400 || !strings.Contains(body, "Password must be at least 12 characters long.") {
+		t.Fatalf("unexpected change-password validation: %s", body)
 	}
 	code, _ = callVerificationAPI(t, s, "Login.userReg", registration)
 	if code != 400 {
