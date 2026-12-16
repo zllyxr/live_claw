@@ -4,7 +4,7 @@ The production stack has its own PostgreSQL, Redis and attachment volumes. Only 
 
 Run Docker Compose from this directory with `--env-file /etc/liveclaw/chatwoot.env`. Keep the six required environment values in that root-only file. Generate a 64-byte random hex value for `CW_SECRET_KEY_BASE` and independent 32-byte random hex values for the other five keys listed in the Compose file. Preserve these keys with database and attachment backups.
 
-For a fresh installation, pull the pinned images, start `cw-db` and `cw-cache`, and run `docker compose --env-file /etc/liveclaw/chatwoot.env run --rm --no-deps cw-web bundle exec rails db:chatwoot_prepare`. Then run the following in this directory, providing the initial login from a private file, before starting the web and worker services and enabling the Nginx host.
+For a fresh installation, pull the pinned images with `docker compose --env-file /etc/liveclaw/chatwoot.env pull --ignore-buildable` and build the visitor theme with `docker compose --env-file /etc/liveclaw/chatwoot.env build cw-web`. Start `cw-db` and `cw-cache`, and run `docker compose --env-file /etc/liveclaw/chatwoot.env run --rm --no-deps cw-web bundle exec rails db:chatwoot_prepare`. Then run the following in this directory, providing the initial login from a private file, before starting the web and worker services and enabling the Nginx host.
 
 ```sh
 docker compose --env-file /etc/liveclaw/chatwoot.env run --rm --no-deps -T \

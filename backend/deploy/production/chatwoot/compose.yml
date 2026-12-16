@@ -7,7 +7,7 @@ x-logging: &logging
     max-file: "3"
 
 x-app: &app
-  image: chatwoot/chatwoot:v4.20.3-ce@sha256:eda5a2836db540b421d9f6ab16b89d6d7efe60e8ebf9e8c7331cc13190a29013
+  image: &chatwoot_image chatwoot/chatwoot:v4.20.3-ce@sha256:eda5a2836db540b421d9f6ab16b89d6d7efe60e8ebf9e8c7331cc13190a29013
   restart: unless-stopped
   logging: *logging
   environment:
@@ -77,12 +77,14 @@ services:
 
   cw-web:
     <<: *app
+    image: liveclaw-chatwoot-web:local
+    build:
+      context: .
+      args:
+        CHATWOOT_IMAGE: *chatwoot_image
     entrypoint: docker/entrypoints/rails.sh
     command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
     networks: [default, proxy]
-    volumes:
-      - attachments:/app/storage
-      - ./contact.html:/app/public/contact.html:ro
     healthcheck:
       test: ["CMD", "ruby", "-rnet/http", "-e", "exit(Net::HTTP.get_response(URI('http://127.0.0.1:3000/api')).is_a?(Net::HTTPSuccess) ? 0 : 1)"]
       interval: 30s
