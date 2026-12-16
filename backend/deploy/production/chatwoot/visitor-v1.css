@@ -10,7 +10,7 @@ body::before {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: url("/visitor-portrait.webp") 64% 15% / cover no-repeat;
+  background: url("/visitor-beach.jpg") 46% top / cover no-repeat;
   opacity: 0.8;
 }
 
@@ -50,8 +50,10 @@ body::before {
 .contact-page:has(#cw-widget-holder:not(.woot--hide, .has-unread-view)) main { visibility: hidden; }
 
 @media (min-width: 668px) {
+  .contact-page main { justify-self: end; }
   #cw-widget-holder:not(.has-unread-view) {
-    left: 6vw;
+    right: 6vw;
+    left: auto;
     top: 0;
     bottom: 0 !important;
     margin-block: auto;
@@ -65,9 +67,13 @@ body::before {
 }
 
 @media (max-width: 667px) {
-  .contact-page main { justify-self: center; }
+  body::before { background-position: 29% top; }
+  .contact-page main { place-self: end center; }
   #cw-widget-holder:not(.has-unread-view) { bottom: 0 !important; height: 100dvh; }
 }
+
+body:has(#app .header-expanded)::before { top: min(40vh, 166px); }
+body:has(#app .collapsed)::before { top: min(18vh, 88px); }
 
 body.on-contact-page { background: transparent; }
 body.on-contact-page::before { content: none; }
