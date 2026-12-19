@@ -182,7 +182,7 @@ h1 em::after { position: absolute; width: .38em; left: 105%; top: 6%; transform:
   padding: 1em 1.15em;
   margin-inline: .8em;
   border-radius: 1em;
-  background: linear-gradient(90deg, #0c183cd9, #11225222), url("/h5/static/art/home/home-hero-live.webp") right center / cover;
+  background: linear-gradient(90deg, #0c183cd9, #11225222), url("/h5/static/art/home/home-hero-live.webp") right center / cover, #674275;
   color: white;
 }
 .app-banner small { color: #ffdf87; font-weight: bold; }
@@ -216,7 +216,8 @@ h1 em::after { position: absolute; width: .38em; left: 105%; top: 6%; transform:
 .app-tabs img { width: 2.4em; height: 2.4em; margin: auto; }
 .live-screen {
   color: white;
-  background: linear-gradient(#2a071a65, transparent 21% 56%, #170714d9), url("/music.webp") center / cover;
+  background: linear-gradient(#2a071a65, transparent 21% 56%, #170714d9), url("/music.webp") center / cover,
+    radial-gradient(ellipse at 46% 31%, #e3a194, #af4963 38%, #59244e 70%);
 }
 .room-top { margin: .6em 1.05em; justify-content: space-between; }
 .room-top div { padding: .3em; gap: .6em; background: #180d2475; border-radius: 3em; }
@@ -250,7 +251,7 @@ article p { color: var(--muted); font-size: 15px; line-height: 1.8; text-wrap: b
 .about {
   border-radius: 30px;
   padding: clamp(34px, 6vw, 86px);
-  background: linear-gradient(90deg,#1c0c55d9,transparent 80%), url("/h5/static/art/banner/live-header.webp") center / cover;
+  background: linear-gradient(90deg,#1c0c55d9,transparent 80%), url("/h5/static/art/banner/live-header.webp") center / cover, #572e88;
   color: white;
 }
 .about p { font-size: clamp(15px, 1.3vw, 18px); line-height: 2; margin-top: 20px; max-width: 62%; }
