@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#ffffff">
-    <meta name="description" content="了解星遇 App 的直播互动、体育赛事、休闲游戏和社区动态，预览首页和直播间。">
+    <meta name="description" content="星遇 App 官方网站。看直播、追足球赛况、探索深海猎手，用照片和视频分享日常。预览应用界面，了解关注主播、发布动态、私聊建群和个人主页设置。">
     <title>星遇 App 官方网站｜每一场精彩，都在星遇</title>
     <link rel="icon" href="/star.webp" type="image/webp">
     <link rel="stylesheet" href="/site.css">
@@ -19,6 +19,8 @@
         <nav aria-label="网站导航">
           <a href="#home" aria-current="location">首页</a>
           <a href="#features">功能亮点</a>
+          <a href="#guide">上手指南</a>
+          <a href="#faq">常见问题</a>
           <a href="#about">关于星遇</a>
         </nav>
         <button class="preview-button" type="button" aria-haspopup="dialog">
@@ -31,7 +33,7 @@
         <div class="wrap hero-content">
           <div class="intro">
             <h1>每一场精彩<br>都在<em>星遇</em></h1>
-            <p>看人气直播，追实时比分，和同好玩一局。<br>在星遇，分享你的每个心动瞬间。</p>
+            <p>听主播唱歌，追一场球赛，分享你的日常。<br>在星遇，认识和你聊得来的人。</p>
             <div class="platforms" aria-label="应用发布状态">
               <div class="platform ios">
                 <span class="apple" aria-hidden="true"></span>
@@ -50,7 +52,7 @@
                 <div class="status"><span>9:41</span><i></i></div>
                 <div class="app-head">
                   <img src="/star.webp" alt=""><b>星遇</b>
-                  <span>搜索主播、赛事、游戏</span>
+                  <span>搜索主播和用户</span>
                   <img src="/h5/static/icons/nav-bell.svg" alt="">
                 </div>
                 <div class="app-banner">
@@ -104,33 +106,187 @@
         </div>
       </section>
       <section class="wrap features" id="features">
-        <h2>功能亮点</h2>
+        <h2 class="section-title">功能亮点</h2>
+        <p class="section-lead">今晚想听歌，还是等一场球？从你感兴趣的栏目开始。</p>
         <div class="feature-grid">
-          <article>
+          <a href="#live">
             <img src="/h5/static/art/home/home-entry-live.webp" alt="">
             <h3>直播互动</h3>
-            <p>进直播间听歌、点歌，和主播实时聊天。</p>
-          </article>
-          <article>
+            <p>看热门直播，<wbr>关注喜欢的主播。</p>
+          </a>
+          <a href="#sports">
             <img src="/h5/static/art/home/home-entry-sports.webp" alt="">
             <h3>体育赛事</h3>
-            <p>按联赛查看赛程，跟进比分变化和比赛进度。</p>
-          </article>
-          <article>
+            <p>查开球时间，<wbr>跟进场上比分。</p>
+          </a>
+          <a href="#games">
             <img src="/h5/static/art/home/home-entry-fishing.webp" alt="">
             <h3>休闲游戏</h3>
-            <p>和朋友探索深海渔场，或开一局桌游。</p>
-          </article>
-          <article>
+            <p>认识深海猎手，<wbr>探索不同渔场。</p>
+          </a>
+          <a href="#community">
             <img src="/h5/static/tabbar/dynamic-active.png" alt="">
             <h3>社区动态</h3>
-            <p>用图文分享生活，在评论里聊聊近况。</p>
-          </article>
+            <p>晒照片、发视频，<wbr>和朋友聊近况。</p>
+          </a>
+        </div>
+        <section class="story" id="live">
+          <div class="scene broadcast" aria-hidden="true">
+            <div class="live-tag"><i></i>直播中</div>
+            <div class="song">
+              <b>晚安点歌台</b>
+              <span>今天，想把哪首歌送给谁？</span>
+            </div>
+            <img src="/h5/static/live/icon_live_gift.png" alt="" loading="lazy">
+          </div>
+          <div class="story-copy">
+            <p class="label">直播互动</p>
+            <h3>喜欢这首歌，就和主播聊聊</h3>
+            <p>下班路上，正好听到一首熟悉的歌。点开直播间，在聊天区说说你第一次听它时的故事，也听听其他人想点什么。</p>
+            <ul>
+              <li><b>发现直播</b>从首页的「热门直播」挑一个房间，向下滑动还能看到更多正在开播的主播。</li>
+              <li><b>关注主播</b>点主播旁的「关注」，下次到「我的关注」看谁开播了。</li>
+            </ul>
+            <button class="text-action" type="button" data-preview="1" aria-haspopup="dialog">预览直播间 <span aria-hidden="true">→</span></button>
+          </div>
+        </section>
+        <section class="story" id="sports">
+          <div class="scene match">
+            <div class="score-box">
+              <small>足球赛况示例</small>
+              <div class="score-line">
+                <span>海港队</span>
+                <output aria-live="polite"><b>1 : 0</b><small>下半场 · 68′</small></output>
+                <span>星辰队</span>
+              </div>
+              <div class="match-switch" role="group" aria-label="切换赛况示例">
+                <button type="button" aria-pressed="false" data-score="20:00" data-status="开球时间">赛前</button>
+                <button type="button" aria-pressed="true" data-score="1 : 0" data-status="下半场 · 68′">进行中</button>
+                <button type="button" aria-pressed="false" data-score="2 : 1" data-status="全场结束">完场</button>
+              </div>
+            </div>
+          </div>
+          <div class="story-copy">
+            <p class="label">体育赛事</p>
+            <h3>今晚几点开球？现在几比几？</h3>
+            <p>赛前安排看球时间，开赛后随时看一眼比分。体育页把联赛、对阵双方和比赛进度放在同一张赛事卡里。</p>
+            <ul>
+              <li><b>提前看赛程</b>在「今日」「明日」或「近期」查看对阵和开球时间，找出你关心的比赛。</li>
+              <li><b>中途看进度</b>切到「滚球」查看正在进行的比赛。赛事卡会随数据更新，显示当前比分和比赛阶段。</li>
+            </ul>
+          </div>
+        </section>
+        <section class="story" id="games">
+          <div class="scene ocean" aria-hidden="true">
+            <div class="sea-title"><strong>深海猎手</strong><span>多人渔场</span></div>
+          </div>
+          <div class="story-copy">
+            <p class="label">休闲游戏</p>
+            <h3>跟着鱼群，潜入深海</h3>
+            <p>在《深海猎手》里，鱼群会从不同方向游过。观察它们的路线，选择目标，再把握发射的时机。多人同场时，留意其他玩家瞄准的方向也很有意思。</p>
+            <ul>
+              <li><b>了解玩法</b>在游戏页先看游戏简介、参与人数和对战模式，了解一局怎么玩。</li>
+              <li><b>选择渔场</b>点开游戏卡，比较新手场、高手场和大师场。各场次的规则和进入条件以页面显示为准。</li>
+            </ul>
+          </div>
+        </section>
+        <section class="story" id="community">
+          <div class="scene social" aria-hidden="true">
+            <div class="post">
+              <div><img src="/star.webp" alt=""><b>追星星的人</b><span>刚刚</span></div>
+              <p>做了三张星空壁纸，你喜欢哪一张？</p>
+              <div class="album">
+                <img src="/h5/static/art/cover/cover1.webp" alt="" loading="lazy">
+                <img src="/h5/static/art/cover/cover2.webp" alt="" loading="lazy">
+                <img src="/h5/static/art/cover/cover3.webp" alt="" loading="lazy">
+              </div>
+              <p><b>山海之间</b>　第二张，像在海底看极光。</p>
+            </div>
+          </div>
+          <div class="story-copy">
+            <p class="label">社区动态</p>
+            <h3>从一条动态，聊到共同爱好</h3>
+            <p>刚拍到的晚霞，昨晚看球时的欢呼，或是自己做的一组壁纸，都能发到动态里。有人在评论里接上话，故事就有了下文。</p>
+            <ul>
+              <li><b>换个视角</b>左右滑动切换「推荐」「关注」和「最新」，发现新作者，也能跟上老朋友的近况。</li>
+              <li><b>认识作者</b>点头像看看对方的签名和最近动态。喜欢就关注，想单独聊聊也可以发私信。</li>
+            </ul>
+          </div>
+        </section>
+      </section>
+      <section id="guide" class="guide">
+        <div class="wrap guide-layout">
+          <div class="guide-intro">
+            <h2>第一次用星遇</h2>
+            <p>从布置自己的主页，到发起第一次聊天。</p>
+            <img src="/h5/static/art/empty/message.webp" width="760" height="760" alt="" loading="lazy">
+          </div>
+          <ol>
+            <li>
+              <h3>让朋友一眼认出你</h3>
+              <p>登录后打开「我的」，点头像进入资料编辑。选一张清晰的头像，裁剪一张喜欢的照片当主页背景，再写一句介绍自己兴趣的签名。</p>
+            </li>
+            <li>
+              <h3>发一条有话聊的动态</h3>
+              <p>在「动态」点「发布」，配上最多 9 张照片或一段视频。比如分享一张比赛现场照，问一句「你觉得今晚谁踢得最好？」</p>
+            </li>
+            <li>
+              <h3>和朋友约好下一场</h3>
+              <p>在「我的」右上角打开消息，按昵称或用户 ID 找到朋友。想约几个人一起看球，就新建群聊、填写群名、选择成员，把时间和对阵发到群里。</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+      <section id="faq" class="wrap faq">
+        <h2 class="section-title">常见问题</h2>
+        <div class="questions">
+          <details open>
+            <summary>现在可以下载 iOS 或 Android 版吗？</summary>
+            <p>两个版本暂未开放官方下载。点开<button class="inline-action" type="button" data-preview="0" aria-haspopup="dialog">「应用预览」</button>就能在首页和直播间之间切换。预览中的直播画面、聊天和比分均为示例。</p>
+          </details>
+          <details>
+            <summary>关注过的主播怎么找不到了？</summary>
+            <p>首页「我的关注」只展示正在直播的已关注主播。对方下播后，可以到「我的」点「关注」查看完整名单，再点头像进入对方主页。</p>
+          </details>
+          <details>
+            <summary>直播间为什么只能试看，或暂时不能发言？</summary>
+            <p>未登录或没有 VIP 会员资格时，直播可试看 10 秒。如果已是会员，请确认登录的是对应账号。发言还需要满足房间的等级要求，具体等级请看聊天区的提示。</p>
+          </details>
+          <details>
+            <summary>比赛已经开始，为什么比分还没变化？</summary>
+            <p>比分和比赛时间会随赛事数据更新，可能晚于现场。先确认联赛和双方队名，再下拉刷新体育页。若仍显示开球时间，说明当前还没有更新的赛况。</p>
+          </details>
+          <details>
+            <summary>动态可以发多长的文字，能配几张图？</summary>
+            <p>每条动态最多写 300 字。图文模式最多添加 9 张照片，发布前可以预览或移除。想发一段视频时，切换到视频模式再选择文件。</p>
+          </details>
+          <details>
+            <summary>怎样找到之前的私聊或群聊？</summary>
+            <p>在「我的」右上角进入消息，在会话列表里搜索昵称或群名。点进会话就能接着聊，除了文字，还可以分享图片和视频。</p>
+          </details>
+          <details>
+            <summary>头像和主页背景可以分别裁剪吗？</summary>
+            <p>可以。在「我的」点头像进入编辑资料，再点头像就能更换头像。要调整主页背景，点右上角的「换背景」。选好照片后调整取景范围，确认裁剪并等上传完成。</p>
+          </details>
+          <details>
+            <summary>在哪里重看点过赞的视频？</summary>
+            <p>登录后打开「我的」，点头像下方的「收藏」，再点视频封面就能重看。自己发布的内容可以在个人主页查看。</p>
+          </details>
+          <details>
+            <summary>如何切换界面语言？</summary>
+            <p>打开「我的」，点右上角设置，选择「语言」。目前支持简体中文、英语、日语、韩语和越南语。</p>
+          </details>
+          <details>
+            <summary>收到不想看的消息或遇到骚扰怎么办？</summary>
+            <p>可以从对方的个人主页选择拉黑。遇到直播间内的骚扰或违规内容时，使用房间里的举报功能，选择对应原因提交。</p>
+          </details>
         </div>
       </section>
       <section class="wrap about" id="about">
         <h2>关于星遇</h2>
-        <p>星遇是一款集直播、体育、游戏与社区于一体的移动应用。<br>从一首歌、一场比赛或一条动态开始，遇见和你有共同话题的人。</p>
+        <p>星遇是一款面向成年人的互动娱乐应用。我们把直播、体育、游戏和社区放在一起，希望你来听一首歌、看一场球时，也能遇见愿意聊上几句的人。</p>
+        <p>一首歌听完，一场球散场，话题还可以继续。你可以在动态里写下赛后感想，到群聊里约好下次看球，也可以回到熟悉的直播间，给老朋友点一首歌。</p>
+        <button class="about-preview" type="button" data-preview="0" aria-haspopup="dialog">看看星遇首页 <span aria-hidden="true">→</span></button>
       </section>
     </main>
     <footer class="wrap">

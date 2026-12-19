@@ -10,9 +10,11 @@ function showScreen(index) {
   });
 }
 
-document.querySelector(".preview-button").addEventListener("click", () => {
-  showScreen(0);
-  dialog.showModal();
+document.querySelectorAll('[aria-haspopup="dialog"]').forEach(button => {
+  button.addEventListener("click", () => {
+    showScreen(Number(button.dataset.preview || 0));
+    dialog.showModal();
+  });
 });
 
 choices.forEach((choice, index) => {
@@ -28,21 +30,31 @@ dialog.addEventListener("click", (event) => {
   }
 });
 
+const examples = document.querySelectorAll(".match-switch button");
+const scoreboard = document.querySelector(".score-line output");
+examples.forEach(button => {
+  button.addEventListener("click", () => {
+    examples.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+    scoreboard.querySelector("b").textContent = button.dataset.score;
+    scoreboard.querySelector("small").textContent = button.dataset.status;
+  });
+});
+
 const links = Array.from(document.querySelectorAll("nav a"));
 const sections = links.map(link => document.querySelector(link.hash));
 
 function highlightSection() {
   const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
   const target = links.findIndex(link => link.hash === location.hash);
+  const bar = document.querySelector("header").getBoundingClientRect().bottom;
   let active = 0;
   if (atEnd) {
     // Two anchor destinations can share the same scroll position on tall screens.
-    const bar = document.querySelector("header").getBoundingClientRect().bottom;
     const pinned = target >= 0 && sections[target].getBoundingClientRect().top >= bar - 2;
     active = pinned ? target : window.scrollY > 0 ? sections.length - 1 : 0;
   } else {
     sections.forEach((section, index) => {
-      if (section.getBoundingClientRect().top <= window.innerHeight * 0.35) active = index;
+      if (section.getBoundingClientRect().top <= Math.max(bar + 2, window.innerHeight * 0.3)) active = index;
     });
   }
   links.forEach((link, index) => {
@@ -54,4 +66,5 @@ function highlightSection() {
 window.addEventListener("scroll", highlightSection, { passive: true });
 window.addEventListener("resize", highlightSection);
 window.addEventListener("hashchange", highlightSection);
+document.querySelectorAll("details").forEach(item => item.addEventListener("toggle", highlightSection));
 highlightSection();
