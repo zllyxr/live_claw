@@ -556,6 +556,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ../../../uniapp/landing2/public
+        target: /usr/share/nginx/html/xingyu2
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       bepusdt:
         condition: service_healthy
