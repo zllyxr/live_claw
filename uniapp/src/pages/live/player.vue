@@ -168,12 +168,12 @@
           <image src="/static/live/icon_live_chat_face.png" mode="aspectFit" />
         </view>
         <view class="bottom-actions">
-          <image class="bottom-icon" src="/static/live/icon_live_game.png" mode="aspectFit" @tap="toggleGameChooser" />
+          <image v-if="SHOW_SPORTS_AND_GAMES" class="bottom-icon" src="/static/live/icon_live_game.png" mode="aspectFit" @tap="toggleGameChooser" />
           <image class="bottom-icon" src="/static/live/icon_live_first_charge.png" mode="aspectFit" @tap="openRecharge" />
           <image class="bottom-icon" src="/static/live/icon_live_gift.png" mode="aspectFit" @tap="openPanel('gift')" />
           <image class="bottom-icon optional" src="/static/live/icon_live_red_pack.png" mode="aspectFit" @tap="openRedPack" />
         </view>
-        <view v-if="gameChooserOpen" class="live-game-popover">
+        <view v-if="SHOW_SPORTS_AND_GAMES && gameChooserOpen" class="live-game-popover">
           <view class="live-game-option" @tap="openLiveGame('sports')">
             <image src="/static/live/icon_live_game_sports.png" mode="aspectFit" />
             <text>{{ t("tab.sports") }}</text>
@@ -549,6 +549,7 @@ import {
   newSportsBetTraceId
 } from "@/api/services";
 import { ApiError } from "@/api/client";
+import { SHOW_SPORTS_AND_GAMES } from "@/constants/navigation";
 import type { LiveGift, LiveGiftBundle, LotteryGame, LotteryHome, SportsHome, SportsMatch, UserProfile } from "@/types/api";
 import { getSession, isLoggedIn, requireLogin } from "@/utils/session";
 import { displayUrl, staticAsset } from "@/utils/url";

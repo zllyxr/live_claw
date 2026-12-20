@@ -419,12 +419,14 @@
       },
       {
         "pagePath": "pages/tabbar/game/index",
+        "visible": false,
         "text": "%tab.game%",
         "iconPath": "static/tabbar/game.png",
         "selectedIconPath": "static/tabbar/game-active.png"
       },
       {
         "pagePath": "pages/tabbar/sports/index",
+        "visible": false,
         "text": "%tab.sports%",
         "iconPath": "static/tabbar/sports.png",
         "selectedIconPath": "static/tabbar/sports-active.png"

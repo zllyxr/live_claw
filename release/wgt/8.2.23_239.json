@@ -1,0 +1,8 @@
+{
+  "note": "精简底部导航，隐藏首页和直播间中的体育、彩票及捕鱼入口。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9111801,
+  "sha256": "430e983c78663ef70bbf0ea06f3dcd9115a00eea03442a5b3ede5163c026dbcf"
+}

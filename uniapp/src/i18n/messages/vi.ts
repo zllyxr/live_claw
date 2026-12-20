@@ -2,7 +2,7 @@
 const messages = {
   "home": {
     "brand": "Starfield",
-    "searchHint": "Tìm kiếm streamer, trận đấu và trò chơi",
+    "searchHint": "Tên hoặc ID",
     "todayPicks": "Lựa chọn của ngày hôm nay",
     "moreRecommendations": "Nhiều lựa chọn hơn",
     "popularHost": "Streamer nổi bật",

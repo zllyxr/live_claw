@@ -1,4 +1,5 @@
 import { computed, ref } from "vue";
+import { SHOW_SPORTS_AND_GAMES } from "@/constants/navigation";
 import liveMessages from "./messages/live";
 import socialMessages from "./messages/social";
 import miscMessages from "./messages/misc";
@@ -112,7 +113,9 @@ export function setLocale(next: AppLocale) {
 
 export function applyTabBarLocale() {
   ["home", "game", "sports", "dynamic", "me"].forEach((key, index) => {
-    uni.setTabBarItem({ index, text: t(`tab.${key}`) });
+    // Native tab bars may reset visibility when updating a label.
+    const visible = SHOW_SPORTS_AND_GAMES || (key !== "game" && key !== "sports");
+    uni.setTabBarItem({ index, text: t(`tab.${key}`), visible });
   });
 }
 

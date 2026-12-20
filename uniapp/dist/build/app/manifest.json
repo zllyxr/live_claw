@@ -7,8 +7,8 @@
   "id": "__UNI__D917A6C",
   "name": "星域",
   "version": {
-    "name": "8.2.22",
-    "code": "238"
+    "name": "8.2.23",
+    "code": "239"
   },
   "description": "星域 uni-app Android MVP",
   "developer": {
@@ -150,6 +150,7 @@
         },
         {
           "pagePath": "pages/tabbar/game/index",
+          "visible": false,
           "text": "Games",
           "iconPath": "/static/tabbar/game.png",
           "selectedIconPath": "/static/tabbar/game-active.png",
@@ -163,6 +164,7 @@
         },
         {
           "pagePath": "pages/tabbar/sports/index",
+          "visible": false,
           "text": "Sports",
           "iconPath": "/static/tabbar/sports.png",
           "selectedIconPath": "/static/tabbar/sports-active.png",

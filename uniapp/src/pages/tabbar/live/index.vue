@@ -21,7 +21,7 @@
       </view>
     </view>
 
-    <swiper class="hero-swiper" autoplay circular :interval="4800" :duration="500" @change="onHeroChange">
+    <swiper v-if="SHOW_SPORTS_AND_GAMES" class="hero-swiper" autoplay circular :interval="4800" :duration="500" @change="onHeroChange">
       <swiper-item v-for="slide in heroSlides" :key="slide.image">
         <view class="hero-card" @tap="slide.action">
           <image class="hero-image" :src="slide.image" mode="aspectFill" />
@@ -35,7 +35,7 @@
         </view>
       </swiper-item>
     </swiper>
-    <view class="hero-dots">
+    <view v-if="SHOW_SPORTS_AND_GAMES" class="hero-dots">
       <view
         v-for="(_, index) in heroSlides"
         :key="index"
@@ -44,7 +44,7 @@
       />
     </view>
 
-    <view class="quick-nav">
+    <view v-if="SHOW_SPORTS_AND_GAMES" class="quick-nav">
       <view
         v-for="entry in quickEntries"
         :key="entry.key"
@@ -57,7 +57,7 @@
       </view>
     </view>
 
-    <view class="section">
+    <view v-if="SHOW_SPORTS_AND_GAMES || featuredRoom" class="section">
       <view class="section-heading">
         <view class="section-title-group">
           <image src="/static/native/hot_live.png" mode="aspectFit" />
@@ -82,7 +82,7 @@
             </view>
           </view>
 
-          <view v-if="featuredMatch" class="featured-card match-feature" @tap="openMatch(featuredMatch)">
+          <view v-if="SHOW_SPORTS_AND_GAMES && featuredMatch" class="featured-card match-feature" @tap="openMatch(featuredMatch)">
             <view class="featured-card-head">
               <text class="featured-label">{{ t("home.popularMatch") }}</text>
               <text>{{ statusText(featuredMatch) }}</text>
@@ -104,7 +104,7 @@
             <text class="featured-copy dark">{{ t("home.versus", { team: teamName(featuredMatch, "away") }) }}</text>
           </view>
 
-          <view v-if="featuredLottery" class="featured-card lottery-feature-card" @tap="openLotteryGame(featuredLottery)">
+          <view v-if="SHOW_SPORTS_AND_GAMES && featuredLottery" class="featured-card lottery-feature-card" @tap="openLotteryGame(featuredLottery)">
             <view class="featured-card-head">
               <text class="featured-label lottery">{{ t("home.drawing") }}</text>
               <text>{{ issueNumber(featuredLottery) }}</text>
@@ -119,7 +119,7 @@
             <text class="featured-countdown">{{ lotteryCountdown(featuredLottery) }}</text>
           </view>
 
-          <view class="featured-card media-card" @tap="launchFish">
+          <view v-if="SHOW_SPORTS_AND_GAMES" class="featured-card media-card" @tap="launchFish">
             <image
               class="featured-media"
               src="/static/art/home/home-fishing-banner.webp"
@@ -134,7 +134,7 @@
       </scroll-view>
     </view>
 
-    <view class="section">
+    <view v-if="SHOW_SPORTS_AND_GAMES" class="section">
       <view class="section-heading">
         <view class="section-title-group">
           <image src="/static/art/home/home-entry-sports.webp" mode="aspectFit" />
@@ -190,7 +190,7 @@
       <view v-else class="section-state">{{ loading.sports ? t("home.syncingMatches") : sportsError || t("home.noMatches") }}</view>
     </view>
 
-    <view class="section lottery-section">
+    <view v-if="SHOW_SPORTS_AND_GAMES" class="section lottery-section">
       <view class="section-heading">
         <view class="section-title-group">
           <image src="/static/art/home/home-entry-lottery.webp" mode="aspectFit" />
@@ -240,7 +240,7 @@
       <view v-else class="section-state">{{ loading.lottery ? t("home.syncingLottery") : lotteryError || t("home.noLottery") }}</view>
     </view>
 
-    <view class="section">
+    <view v-if="SHOW_SPORTS_AND_GAMES" class="section">
       <view class="section-heading">
         <view class="section-title-group">
           <image src="/static/art/home/home-entry-fishing.webp" mode="aspectFit" />
@@ -301,6 +301,7 @@
     </view>
 
     <FishingVenuePicker
+      v-if="SHOW_SPORTS_AND_GAMES"
       :visible="venuePickerVisible"
       :venues="fishingVenues"
       :balance="lotteryHome?.coin"
@@ -316,6 +317,7 @@ import { onHide, onPullDownRefresh, onReachBottom, onShow, onUnload } from "@dcl
 import EmptyState from "@/components/EmptyState.vue";
 import FishingVenuePicker from "@/components/FishingVenuePicker.vue";
 import SafeImage from "@/components/SafeImage.vue";
+import { SHOW_SPORTS_AND_GAMES } from "@/constants/navigation";
 import {
   enterMiniGame,
   getHomeDashboard,
@@ -779,8 +781,10 @@ function applyHomeDashboard(payload: HomeDashboard) {
   rooms.value = payload.live?.items || [];
   livePage.value = 1;
   liveFinished.value = payload.live?.status === "ok" && rooms.value.length < LIVE_PREVIEW_SIZE;
-  normalizeAggregateSports(payload);
   normalizeAggregateLottery(payload);
+  liveError.value = sectionError(payload.live, t("home.liveUnavailable"));
+  if (!SHOW_SPORTS_AND_GAMES) return;
+  normalizeAggregateSports(payload);
   const game = aggregateFishingGame(payload.fishing?.items || []);
   fishingVenues.value = payload.fishing?.items || [];
   miniGames.value = {
@@ -788,7 +792,6 @@ function applyHomeDashboard(payload: HomeDashboard) {
     games: game ? [game] : [],
     categories: []
   };
-  liveError.value = sectionError(payload.live, t("home.liveUnavailable"));
   sportsError.value = sectionError(payload.sports, t("home.sportsUnavailable"));
   lotteryError.value = sectionError(payload.lottery, t("home.lotteryUnavailable"));
   gamesError.value = sectionError(payload.fishing, t("home.gamesUnavailable"));
@@ -957,7 +960,7 @@ function stopClock() {
 
 onShow(() => {
   loggedIn.value = isLoggedIn();
-  startClock();
+  if (SHOW_SPORTS_AND_GAMES) startClock();
   mountHomeRemoteContent();
   void loadDashboard();
 });
@@ -1296,6 +1299,15 @@ onReachBottom(loadMoreRooms);
   border-radius: 22rpx;
   background: var(--surface);
   box-shadow: var(--shadow-soft);
+}
+
+.featured-scroll .horizontal-content {
+  min-width: 100%;
+  box-sizing: border-box;
+}
+
+.featured-card:only-child {
+  flex: 1;
 }
 
 .media-card {
