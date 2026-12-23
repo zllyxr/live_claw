@@ -239,6 +239,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/api/games/{id}", h.requireAPI("games.write", true, h.updateGame))
 	mux.HandleFunc("POST /admin/api/games/venues/{id}", h.requireAPI("games.write", true, h.updateGameVenue))
 	mux.HandleFunc("GET /admin/api/games/settlements", h.requireAPI("games.read", false, h.listGameSettlements))
+	mux.HandleFunc("GET /admin/api/video-categories", h.requireAPI("videos.read", false, h.listVideoCategories))
+	mux.HandleFunc("POST /admin/api/video-categories", h.requireAPI("videos.categories.write", true, h.saveVideoCategory))
+	mux.HandleFunc("POST /admin/api/video-categories/{id}", h.requireAPI("videos.categories.write", true, h.saveVideoCategory))
+	mux.HandleFunc("POST /admin/api/video-categories/{id}/delete", h.requireAPI("videos.categories.write", true, h.deleteVideoCategory))
+	mux.HandleFunc("GET /admin/api/videos", h.requireAPI("videos.read", false, h.listCatalogVideos))
+	mux.HandleFunc("POST /admin/api/videos", h.requireAPI("videos.write", true, h.saveCatalogVideo))
+	mux.HandleFunc("POST /admin/api/videos/{id}", h.requireAPI("videos.write", true, h.saveCatalogVideo))
+	mux.HandleFunc("POST /admin/api/videos/{id}/delete", h.requireAPI("videos.write", true, h.deleteCatalogVideo))
 	mux.HandleFunc("GET /admin/api/live/bot/settings", h.requireAPI("live.bot.read", false, h.getLiveBotSettings))
 	mux.HandleFunc("POST /admin/api/live/bot/settings", h.requireAPI("live.bot.settings.write", true, h.saveLiveBotSettings))
 	mux.HandleFunc("GET /admin/api/live/bot/phrases", h.requireAPI("live.bot.read", false, h.listLiveBotPhrases))
@@ -529,7 +537,7 @@ func (h *Handler) currentAdmin(r *http.Request) (adminauth.Admin, error) {
 
 func (h *Handler) securityHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'")
+		"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Cache-Control", "no-store")
 }
@@ -545,6 +553,7 @@ func sessionToken(r *http.Request) string {
 func hasPermission(adminUser adminauth.Admin, permission string) bool {
 	for _, granted := range adminUser.Permissions {
 		if granted == permission ||
+			(permission == "videos.read" && (granted == "videos.write" || granted == "videos.categories.write")) ||
 			(permission == "live.bot.read" && (granted == "live.bot.settings.write" || granted == "live.bot.phrases.write")) ||
 			(permission == "live.rooms.read" && granted == "live.read") ||
 			(permission == "live.rooms.write" && granted == "live.write") {

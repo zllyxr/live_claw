@@ -54,6 +54,8 @@ func (s *Server) compatSocial(w http.ResponseWriter, r *http.Request, service st
 		s.compatDeleteComment(w, r)
 	case "Message.GetList", "Message.atLists", "Message.praiseLists", "Message.commentLists", "Message.fansLists":
 		s.compatNotifications(w, r, service)
+	case "Video.getCatalog":
+		s.compatVideoCatalog(w, r)
 	case "Video.getMyVideo":
 		s.compatVideoList(w, r, false)
 	case "Video.getLikeVideos":

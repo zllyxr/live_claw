@@ -17,6 +17,7 @@ func TestAdminMultiModulePagesUseSecondaryNavigation(t *testing.T) {
 		"wallet":   {"资金流水", "后台调账", "充值订单", "提现订单"},
 		"payments": {"支付通道", "收款银行卡", "充值商品", "充值订单"},
 		"games":    {"游戏目录", "捕鱼场次"},
+		"videos":   {"视频列表", "视频分类"},
 		"lottery":  {"彩种列表", "彩票分类", "期号管理"},
 		"sports":   {"赛事管理", "同步状态"},
 		"bets":     {"彩票投注", "体育投注", "游戏结算"},

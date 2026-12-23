@@ -4,7 +4,7 @@
 
   function loadApplication() {
     var script = document.createElement("script");
-    script.src = "/admin/static/app.js?v=20261205-bot-interval";
+    script.src = "/admin/static/app.js?v=20261223-videos";
     script.async = false;
     document.body.appendChild(script);
   }

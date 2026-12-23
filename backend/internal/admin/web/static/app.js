@@ -22,6 +22,7 @@
     tablePreferences: {},
     userAccountType: "",
     botPhraseStatus: "",
+    videoFilters: { category_id: "", status: "" },
     routeLoadSerial: 0
   };
 
@@ -36,6 +37,7 @@
     games: ["游戏管理", "游戏与捕鱼场", "固定 300 桌、每桌 4 座，倍率 1 / 5 / 10"],
     "live-bot": ["直播机器人", "直播机器人", "设置所有直播间的发言间隔，维护可发送的话术。"],
     gifts: ["礼物管理", "直播礼物", "管理直播间的礼物图标、送礼特效和星币价格"],
+    videos: ["视频管理", "视频管理", "管理视频页的分类、封面、小标题和展示顺序。"],
     live: ["直播管理", "直播间", "查看直播来源、拉流状态和上下架记录"],
     lottery: ["彩票管理", "彩种、玩法与期号", "开奖先封盘，所有变更写入审计日志"],
     sports: ["体育管理", "赛事与盘口", "维护赛事、赔率、赛果并提交 Scheduler 结算"],
@@ -53,6 +55,7 @@
     payments: [["channels", "支付通道"], ["banks", "收款银行卡"],
       ["products", "充值商品"], ["orders", "充值订单"]],
     games: [["catalog", "游戏目录"], ["venues", "捕鱼场次"]],
+    videos: [["list", "视频列表"], ["categories", "视频分类"]],
     lottery: [["games", "彩种列表"], ["categories", "彩票分类"], ["issues", "期号管理"]],
     sports: [["matches", "赛事管理"], ["sync", "同步状态"]],
     bets: [["lottery", "彩票投注"], ["sports", "体育投注"], ["games", "游戏结算"]],
@@ -158,6 +161,7 @@
   function has(permission) {
     const grants = state.me && state.me.permissions || [];
     return grants.includes(permission) ||
+      (permission === "videos.read" && (grants.includes("videos.write") || grants.includes("videos.categories.write"))) ||
       (permission === "live.bot.read" && (grants.includes("live.bot.settings.write") || grants.includes("live.bot.phrases.write"))) ||
       (permission === "live.rooms.read" && grants.includes("live.read")) ||
       (permission === "live.rooms.write" && grants.includes("live.write"));
@@ -1447,6 +1451,124 @@
     });
   }
 
+  const videoPath = "/admin/api/videos";
+  const videoCategoryPath = "/admin/api/video-categories";
+
+  async function videosView(ctx) {
+    const categories = (await api(videoCategoryPath)).items;
+    if (!isCurrentRouteLoad(ctx)) return;
+    state.cache.videoCategories = categories;
+    const categoriesTab = ctx.section === "categories";
+    if (has("videos.categories.write") && (categoriesTab || !categories.length)) {
+      actions.insertAdjacentHTML("beforeend", '<button class="layui-btn" data-action="video-category-new">新增分类</button>');
+    }
+    if (!categoriesTab && categories.length && has("videos.write")) {
+      actions.insertAdjacentHTML("beforeend", '<button class="layui-btn" data-action="video-new">上传视频</button>');
+    }
+    const tabs = sectionNavigation("videos", ctx.section);
+    if (categoriesTab) {
+      const rows = table([
+        { label: "分类名称", key: "name" },
+        { label: "视频数", key: "video_count" },
+        { label: "排序", key: "sort_order" },
+        { label: "状态", render: row => statusTag(row.status, {1:["启用","ok"],0:["停用",""]}) },
+        { label: "操作", render: row => !has("videos.categories.write") ? "—" :
+          button("编辑","video-category-edit",row.id) +
+          (row.video_count === 0 ? button("删除","video-category-delete",row.id,"layui-btn-danger") : "") }
+      ], categories, { key: "videoCategories" });
+      content.innerHTML = tabs + panel("视频分类", "排序数字大的在前。停用后，分类及其视频将从前台隐藏。只有空分类可以删除。", rows);
+      return;
+    }
+    if (!categories.length) {
+      content.innerHTML = tabs + panel("视频列表", "前台默认显示「全部」，新增的分类将按排序展示。",
+        '<div class="empty-state">' + (has("videos.categories.write") ? '请先新增分类，再上传第一条视频。' : '请联系管理员先创建视频分类。') + '</div>');
+      return;
+    }
+    if (!categories.some(c => c.id === state.videoFilters.category_id)) state.videoFilters.category_id = "";
+    const params = Object.assign({}, state.videoFilters);
+    const data = await remoteTableData("videos", videoPath, params);
+    if (!isCurrentRouteLoad(ctx)) return;
+    state.cache.videos = data.items;
+    const options = (key, label, choices) => '<label class="table-page-size">' + label +
+      '<select data-video-filter="' + key + '">' + choices.map(([value, name]) =>
+        '<option value="' + esc(value) + '"' + (params[key] === value ? " selected" : "") +
+        '>' + esc(name) + '</option>').join("") + '</select></label>';
+    const filters = options("category_id", "分类", [["","全部分类"], ...categories.map(c => [c.id,c.name])]) +
+      options("status", "状态", [["","全部状态"], ["1","已上架"], ["0","已下架"]]);
+    const duration = ms => {
+      const seconds = Math.ceil(ms / 1000);
+      return Math.floor(seconds/60) + ":" + String(seconds % 60).padStart(2, "0");
+    };
+    const rows = table([
+      { label: "封面", render: row => '<button type="button" class="catalog-thumbnail" data-action="video-preview" data-id="' + esc(row.id) +
+        '" aria-label="预览视频"><img loading="lazy" alt="" src="' + esc(row.cover_url) + '"><span>' + duration(row.duration_ms) + '</span></button>' },
+      { label: "小标题", key: "title", className: "wrap" },
+      { label: "分类", key: "category_name" },
+      { label: "排序", key: "sort_order" },
+      { label: "状态", render: row => row.status && !row.category_status ? statusTag(0,{0:["分类已停用",""]}) :
+          statusTag(row.status,{1:["已上架","ok"],0:["已下架",""]}) },
+      { label: "更新时间", render: row => formatTime(row.updated_at) },
+      { label: "操作", render: row => button("预览","video-preview",row.id) + (has("videos.write") ?
+        button("编辑","video-edit",row.id) + button(row.status ? "下架" : "上架","video-toggle",row.id) +
+        (row.status === 0 ? button("删除","video-delete",row.id,"layui-btn-danger") : "") : "") }
+    ], data.items, {key:"videos", page:data.page, pageSize:data.page_size, total:data.total, hasMore:data.has_more,
+      toolbar:filters, remote:{path:videoPath, params, cacheName:"videos"}});
+    content.innerHTML = tabs + panel("视频列表", "按标题搜索。已启用分类中的上架视频才会展示，排序数字大的在前。", rows);
+  }
+
+  function openVideoCategory(row) {
+    return openForm(row ? "编辑分类" : "新增分类", [
+      {name:"name",label:"分类名称",wide:true,required:true,placeholder:"最多 30 个字",value:row?.name},
+      {name:"sort_order",label:"排序（较大优先）",type:"number",step:1,value:row?.sort_order ?? 0},
+      {name:"status",label:"状态",options:[[1,"启用"],[0,"停用"]],value:row?.status ?? 1}
+    ], values => {
+      if (!values.name.trim() || !values.sort_order.trim() || !Number.isInteger(Number(values.sort_order))) {
+        throw new Error("请填写分类名称和整数排序");
+      }
+      return api(videoCategoryPath + (row ? "/" + row.id : ""), {
+        method:"POST", body:{name:values.name.trim(),sort_order:Number(values.sort_order),status:Number(values.status),version:row?.version || 0}
+      });
+    });
+  }
+
+  function videoAction(action, id) {
+    const category = action.startsWith("video-category-");
+    const row = id ? cached(category ? "videoCategories" : "videos",id) : null;
+    if (id && !row) throw new Error("记录已更新，请刷新列表");
+    const url = (category ? videoCategoryPath : videoPath) + (row ? "/" + row.id : "");
+    if (action === "video-preview") {
+      return layer.open({type:1,title:esc(row.title),area:["min(740px, 94vw)","auto"],
+        content:'<video class="catalog-preview" controls autoplay playsinline poster="' + esc(row.cover_url) +
+          '" src="' + esc(row.video_url) + '"></video>'});
+    }
+    if (!has(category ? "videos.categories.write" : "videos.write")) throw new Error("没有编辑权限");
+    if (action === "video-delete" || action === "video-category-delete") {
+      const prompt = category ? "确认删除空分类「" + row.name + "」？" : "确认删除视频「" + row.title + "」及其封面？此操作无法撤销。";
+      if (window.confirm(prompt)) return mutateAndRefresh(url + "/delete",{method:"POST",body:{version:row.version}},"已删除");
+      return;
+    }
+    if (category) return openVideoCategory(row);
+    if (action === "video-toggle") {
+      if (!row.status && !row.category_status) throw new Error("请先启用该视频的分类");
+      const body = new FormData();
+      for (const key of ["category_id","title","sort_order","version"]) body.set(key,String(row[key]));
+      body.set("status",row.status ? "0" : "1");
+      return mutateAndRefresh(url,{method:"POST",body},row.status ? "视频已下架" : "视频已上架");
+    }
+    if (action === "video-edit" || action === "video-new") {
+      return window.openCatalogVideoEditor({layer, row, url, categories:state.cache.videoCategories,
+        categoryID:state.videoFilters.category_id, uploadKey:walletAdjustmentRequestID(), csrfToken, esc,
+        saved:async () => {
+          if (!row) {
+            state.videoFilters = {category_id:"",status:""};
+            delete state.tablePreferences[tablePreferenceKey("videos")];
+          }
+          notify(row ? "视频已更新" : "视频上传成功");
+          await loadRoute();
+        }});
+    }
+  }
+
   async function giftsView(loadContext) {
     const path = "/admin/api/live/gifts";
     const data = await remoteTableData("gifts", path);
@@ -2247,7 +2369,7 @@
   const loaders = {
     "agent-teams": agentTeams,
     dashboard, users, levels: rechargeLevelsView, agents: agentsView, wallet: walletView, payments: paymentsView, games, live: liveView, "live-bot": liveBotView, gifts: giftsView,
-    lottery: lotteryView, sports: sportsView, bets: betsView,
+    videos: videosView, lottery: lotteryView, sports: sportsView, bets: betsView,
     im: imView, app: appView, rbac: rbacView, system: systemView
   };
 
@@ -2921,6 +3043,7 @@
   }
 
   async function handleAction(action, id, target) {
+    if (action.startsWith("video-")) return videoAction(action, id);
     if (action === "table-view") {
       return openTableRowDetails(target?.dataset.tableId || "", target?.dataset.rowIndex || "");
     }
@@ -4731,6 +4854,13 @@
   });
 
   document.addEventListener("change", function (event) {
+    if (event.target.matches("[data-video-filter]")) {
+      state.videoFilters[event.target.dataset.videoFilter] = event.target.value;
+      const key = tablePreferenceKey("videos");
+      state.tablePreferences[key] = Object.assign({},state.tablePreferences[key],{page:1});
+      void loadRoute();
+      return;
+    }
     if (event.target.matches("[data-bot-phrase-status]")) {
       state.botPhraseStatus = event.target.value;
       const key = tablePreferenceKey("botPhrases");
