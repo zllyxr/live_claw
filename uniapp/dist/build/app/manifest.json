@@ -7,8 +7,8 @@
   "id": "__UNI__D917A6C",
   "name": "星域",
   "version": {
-    "name": "8.2.23",
-    "code": "239"
+    "name": "8.2.24",
+    "code": "240"
   },
   "description": "星域 uni-app Android MVP",
   "developer": {
@@ -149,31 +149,16 @@
           }
         },
         {
-          "pagePath": "pages/tabbar/game/index",
-          "visible": false,
-          "text": "Games",
-          "iconPath": "/static/tabbar/game.png",
-          "selectedIconPath": "/static/tabbar/game-active.png",
+          "pagePath": "pages/tabbar/video/index",
+          "text": "Videos",
+          "iconPath": "/static/tabbar/live.png",
+          "selectedIconPath": "/static/tabbar/live-active.png",
           "textLocales": {
-            "en": "Games",
-            "ja": "ゲーム",
-            "ko": "게임",
-            "vi": "Trò chơi",
-            "zh-Hans": "游戏"
-          }
-        },
-        {
-          "pagePath": "pages/tabbar/sports/index",
-          "visible": false,
-          "text": "Sports",
-          "iconPath": "/static/tabbar/sports.png",
-          "selectedIconPath": "/static/tabbar/sports-active.png",
-          "textLocales": {
-            "en": "Sports",
-            "ja": "スポーツ",
-            "ko": "스포츠",
-            "vi": "Thể thao",
-            "zh-Hans": "体育"
+            "en": "Videos",
+            "ja": "動画",
+            "ko": "동영상",
+            "vi": "Video",
+            "zh-Hans": "视频"
           }
         },
         {
@@ -200,6 +185,34 @@
             "ko": "마이",
             "vi": "Tôi",
             "zh-Hans": "我的"
+          }
+        },
+        {
+          "pagePath": "pages/tabbar/game/index",
+          "visible": false,
+          "text": "Games",
+          "iconPath": "/static/tabbar/game.png",
+          "selectedIconPath": "/static/tabbar/game-active.png",
+          "textLocales": {
+            "en": "Games",
+            "ja": "ゲーム",
+            "ko": "게임",
+            "vi": "Trò chơi",
+            "zh-Hans": "游戏"
+          }
+        },
+        {
+          "pagePath": "pages/tabbar/sports/index",
+          "visible": false,
+          "text": "Sports",
+          "iconPath": "/static/tabbar/sports.png",
+          "selectedIconPath": "/static/tabbar/sports-active.png",
+          "textLocales": {
+            "en": "Sports",
+            "ja": "スポーツ",
+            "ko": "스포츠",
+            "vi": "Thể thao",
+            "zh-Hans": "体育"
           }
         }
       ],

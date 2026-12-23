@@ -1,0 +1,8 @@
+{
+  "note": "新增视频页，支持按分类浏览、搜索小标题和在瀑布流中播放视频。",
+  "min_app_code": 216,
+  "force": false,
+  "silent": false,
+  "size": 9116332,
+  "sha256": "54f6c5a1e3f67a37cbea793c9ea349067d11a2d140e815344ed0ff1c5a13769c"
+}

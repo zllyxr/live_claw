@@ -626,6 +626,28 @@ export interface UploadResult {
   url?: string;
 }
 
+export interface VideoCategory {
+  id: string;
+  name: string;
+}
+
+export interface CatalogVideo {
+  id: string;
+  category_id: string;
+  title: string;
+  cover_url: string;
+  video_url: string;
+  width: number;
+  height: number;
+  duration_ms: number;
+}
+
+export interface VideoCatalog {
+  categories?: VideoCategory[];
+  items: CatalogVideo[];
+  next_cursor: string;
+}
+
 export interface VideoItem {
   id?: string | number;
   videoid?: string | number;

@@ -65,6 +65,7 @@ import type {
   RechargeOrder,
   RechargeOrderBundle,
   VideoItem,
+  VideoCatalog,
   WalletBalance,
   WalletPayMethod,
   WalletRule,
@@ -1214,6 +1215,10 @@ export function getLiveUserRank(liveUid: string, stream: string) {
     liveuid: liveUid,
     stream
   });
+}
+
+export function getVideoCatalog(categoryId = "", cursor = "", q = "") {
+  return firstInfo<VideoCatalog>("Video.getCatalog", { category_id: categoryId, cursor, q }, { auth: false });
 }
 
 export function getLikeVideos(page = 1) {

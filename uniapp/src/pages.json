@@ -21,6 +21,18 @@
       }
     },
     {
+      "path": "pages/tabbar/video/index",
+      "style": {
+        "navigationBarTitleText": "%tab.video%",
+        "navigationStyle": "custom",
+        "enablePullDownRefresh": true,
+        "onReachBottomDistance": 200,
+        "app-plus": {
+          "titleNView": false
+        }
+      }
+    },
+    {
       "path": "pages/tabbar/game/index",
       "style": {
         "navigationBarTitleText": "%nav.game%",
@@ -418,18 +430,10 @@
         "selectedIconPath": "static/tabbar/home-active.png"
       },
       {
-        "pagePath": "pages/tabbar/game/index",
-        "visible": false,
-        "text": "%tab.game%",
-        "iconPath": "static/tabbar/game.png",
-        "selectedIconPath": "static/tabbar/game-active.png"
-      },
-      {
-        "pagePath": "pages/tabbar/sports/index",
-        "visible": false,
-        "text": "%tab.sports%",
-        "iconPath": "static/tabbar/sports.png",
-        "selectedIconPath": "static/tabbar/sports-active.png"
+        "pagePath": "pages/tabbar/video/index",
+        "text": "%tab.video%",
+        "iconPath": "static/tabbar/live.png",
+        "selectedIconPath": "static/tabbar/live-active.png"
       },
       {
         "pagePath": "pages/tabbar/dynamic/index",
@@ -442,6 +446,20 @@
         "text": "%tab.me%",
         "iconPath": "static/tabbar/me.png",
         "selectedIconPath": "static/tabbar/me-active.png"
+      },
+      {
+        "pagePath": "pages/tabbar/game/index",
+        "visible": false,
+        "text": "%tab.game%",
+        "iconPath": "static/tabbar/game.png",
+        "selectedIconPath": "static/tabbar/game-active.png"
+      },
+      {
+        "pagePath": "pages/tabbar/sports/index",
+        "visible": false,
+        "text": "%tab.sports%",
+        "iconPath": "static/tabbar/sports.png",
+        "selectedIconPath": "static/tabbar/sports-active.png"
       }
     ]
   },
